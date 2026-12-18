@@ -1,0 +1,47 @@
+{
+  "base": "origin/main",
+  "testCommands": [
+    "dotnet test --project tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj"
+  ],
+  "testPaths": [
+    "tests/**",
+    "test/**",
+    "**/*Tests/**",
+    "**/*.Tests/**"
+  ],
+  "protectedPaths": [
+    ".github/**",
+    ".claude/**",
+    "scripts/gate*",
+    "scripts/hooks/**",
+    "scripts/install-hooks.ps1",
+    "scripts/gh.ps1",
+    "scripts/ship.ps1",
+    "scripts/sync.ps1",
+    "scripts/github-setup.ps1",
+    "scripts/kit-manifest.json",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "docs/agents/**",
+    "docs/frozen-contracts.md",
+    "**/Directory.Build.props",
+    "**/Directory.Build.targets",
+    "global.json",
+    "nuget.config"
+  ],
+  "frozenContractsFile": "docs/frozen-contracts.md",
+  "exceptionsFile": "scripts/gate-exceptions.json",
+  "maxExceptionDays": 90,
+  "ciSetupCommands": [
+  ],
+  "cloud": {
+    "warmupCommands": [
+      "dotnet test --project tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj",
+      "dotnet build-server shutdown"
+    ],
+    "agentCommands": [
+      "dotnet build",
+      "dotnet test"
+    ]
+  }
+}
