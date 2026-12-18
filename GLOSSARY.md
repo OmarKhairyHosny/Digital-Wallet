@@ -23,12 +23,16 @@ How far a **Holder**'s identity has been confirmed: either Unverified or Verifie
 _Avoid_: KYC level, account level, status
 
 **Verification Request**:
-A **Holder**'s ask to become Verified, carrying a full name and a pretend ID number (never a real one), which an **Operator** approves or rejects with a reason.
+A **Holder**'s ask to become Verified, carrying a full name and a pretend ID number (never a real one), which an **Operator** approves or **Declines** with a reason.
 _Avoid_: KYC application, identity check, upgrade request
 
-**Rejection Reason**:
-The short explanation a **Holder** sees when their **Verification Request** is rejected, picked by the **Operator** from a fixed list. It is separate from the free-text reason on the **Operator Action**, which the Holder never sees.
-_Avoid_: Decline reason, feedback, rejection note
+**Declined**:
+An **Operator**'s "no" to a **Verification Request**. It is a person's decision, unlike **Rejected**, which is the system applying a rule.
+_Avoid_: Rejected, refused, denied, failed
+
+**Decline Reason**:
+The short explanation a **Holder** sees when their **Verification Request** is **Declined**, picked by the **Operator** from a fixed list. It is separate from the free-text reason on the **Operator Action**, which the Holder never sees.
+_Avoid_: Rejection reason, feedback, decline note
 
 **Operator**:
 A staff member who can view **Wallets**, apply and lift a **Freeze**, and approve a **Verification Tier** change, but can never create, move or edit money. An Operator is not a **Holder** and has no Wallet.
@@ -125,7 +129,7 @@ The sum of a **Holder**'s **Transfers** sent and **Withdrawals** requested since
 _Avoid_: Daily limit, daily spend, velocity limit
 
 **Maximum Balance**:
-The most money a **Wallet** may hold, set by the **Holder**'s **Verification Tier**, counting **Available**, **Reserved**, and every **Pending** **Top-up**. A **Movement** into a Wallet that would exceed it is rejected.
+The most money a **Wallet** may hold, set by the **Holder**'s **Verification Tier**, counting **Available**, **Reserved**, and every **Pending** **Top-up**. A **Movement** into a Wallet that would exceed it is **Rejected**.
 _Avoid_: Wallet cap, balance limit, ceiling
 
 **Freeze**:

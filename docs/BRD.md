@@ -33,8 +33,8 @@ A Holder can do five things and nothing else:
 ### 3.1 Sign-up
 
 - Sign-up needs a **Username**, a **Display Name**, and a way to sign in.
-- A Username is unique, case-insensitive, and can never be changed. It is 3 to 20 characters, using letters, digits, and underscore only, and is stored in lowercase.
-- A Display Name is 1 to 50 characters of plain text. Its Holder can change it at any time.
+- A Username is unique, case-insensitive, and can never be changed. It is 3 to 20 characters, using English letters a to z, digits, and underscore only, and is stored in lowercase.
+- A Display Name is 1 to 50 characters of plain text, in any alphabet. Its Holder can change it at any time.
 - Display Names are not unique. Two Holders may show the same name; the Username shown beside it is what tells them apart.
 - A new Holder starts Unverified with an empty Wallet.
 - Nothing stops one human from signing up as several Holders. There are no age checks, email confirmation, or phone numbers.
@@ -114,9 +114,10 @@ Limits depend on the Holder's **Verification Tier**.
 - A Holder becomes Verified by submitting a **Verification Request** with a full name and a pretend ID number.
 - The ID number is pretend data only. The product must never ask for or store a real national ID.
 - A Holder can have only one Verification Request open at a time.
-- An Operator approves or rejects the request, giving a free-text reason. Only an Operator can make a Holder Verified.
-- When rejecting, the Operator also picks a **Rejection Reason** from a fixed list, such as "name doesn't match" or "ID number invalid". The Holder sees that short reason. The Operator's free-text reason stays internal.
-- A Holder whose request was rejected may submit another.
+- An Operator approves or **Declines** the request, giving a free-text reason. Only an Operator can make a Holder Verified.
+- When Declining, the Operator also picks a **Decline Reason** from a fixed list. The Holder sees that short reason. The Operator's free-text reason stays internal.
+- The Decline Reasons are: "name doesn't match", "ID number invalid", "details incomplete", and "other".
+- A Holder whose request was Declined may submit another.
 - Verification is one-way. A Verified Holder is never moved back to Unverified.
 
 ## 9. Operators
@@ -125,7 +126,7 @@ An Operator can do exactly these things:
 
 - View any Holder's Wallet, History, and Verification Requests.
 - Apply and lift a **Freeze** on a Wallet.
-- Approve or reject a Verification Request.
+- Approve or Decline a Verification Request.
 - See two work lists: Verification Requests awaiting a decision, and **Long-pending** Movements (Pending for more than one hour).
 - Read the full list of **Operator Actions**.
 
@@ -210,7 +211,4 @@ Every v1 feature travels the full path: GitHub issue, built by an agent, reviewe
 
 ## 15. Open questions
 
-Neither of these blocks the architecture step. Each has a working assumption that stands until someone decides otherwise.
-
-1. **What is the full list of Rejection Reasons?** Two are known: "name doesn't match" and "ID number invalid". *Assumption: those two plus "other", until the list is settled.*
-2. **Does "letters" in a Username mean English letters only?** A Username is stored in lowercase, which only some alphabets have. *Assumption: English letters a to z only. A Display Name may use any alphabet.*
+None at present.
