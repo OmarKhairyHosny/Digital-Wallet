@@ -6,7 +6,7 @@ v1 is not deployed anywhere. It runs only in those three places, so there is no 
 
 ## Rules
 
-- **One Compose file, PostgreSQL only,** pinned to PostgreSQL 19, the same major version GitHub Actions uses (ADR 0004, ADR 0018).
+- **One Compose file, PostgreSQL only,** pinned to PostgreSQL 18, the same major version GitHub Actions uses (ADR 0004, ADR 0018). PostgreSQL 19 is the planned upgrade once the .NET driver and EF Core provider support it.
 - **Configuration comes only from the environment.** A git-ignored `.env` holds local values. A committed `.env.example` lists every setting with harmless placeholder values, so nothing secret enters the public repository (ADR 0009).
 - **Commands are plain .NET tool commands, not shell scripts.** A developer PC runs PowerShell while the box and GitHub Actions run Linux, so shell scripts would need two copies. The set is: start the database, run migrations as the owner role (ADR 0013), run the wallet, run the simulator, create an Operator (ADR 0010), run unit tests, run database tests.
 - **The commands are documented once, in `AGENTS.md`,** so an agent in any of the three places finds the same instructions. The walking-skeleton ticket writes them, since the commands do not exist until the projects do.

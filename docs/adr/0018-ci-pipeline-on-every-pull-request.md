@@ -14,7 +14,7 @@ The cheapest steps come first, so a formatting or compile mistake fails in secon
 
 ## Rules
 
-- The service container is PostgreSQL 19, the same major version as the Compose file (ADR 0004, ADR 0015).
+- The service container is PostgreSQL 18, the same major version as the Compose file (ADR 0004, ADR 0015).
 - The callback shared secret comes from a CI secret and is never written in the workflow file (ADR 0009).
 - Any failed step blocks the merge. No step is allowed to fail without failing the run.
 - The exact workflow file, and the repository setting that makes the run a required check, come with the kit install.
