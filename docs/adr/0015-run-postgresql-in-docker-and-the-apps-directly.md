@@ -34,6 +34,7 @@ These are deferred, not dropped:
 - Deployment.
 - Backup and restore.
 - Running two copies of the app behind a load balancer. The design already allows for it (ADR 0008's claiming, ADR 0010's shared encryption keys), but v1 neither runs nor tests it that way.
+- Data distribution: splitting data across several databases, or read replicas. v1 uses one PostgreSQL.
 
 ## Consequences
 
