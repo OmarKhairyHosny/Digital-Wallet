@@ -26,6 +26,10 @@ _Avoid_: KYC level, account level, status
 A **Holder**'s ask to become Verified, carrying a full name and a pretend ID number (never a real one), which an **Operator** approves or rejects with a reason.
 _Avoid_: KYC application, identity check, upgrade request
 
+**Rejection Reason**:
+The short explanation a **Holder** sees when their **Verification Request** is rejected, picked by the **Operator** from a fixed list. It is separate from the free-text reason on the **Operator Action**, which the Holder never sees.
+_Avoid_: Decline reason, feedback, rejection note
+
 **Operator**:
 A staff member who can view **Wallets**, apply and lift a **Freeze**, and approve a **Verification Tier** change, but can never create, move or edit money. An Operator is not a **Holder** and has no Wallet.
 _Avoid_: Admin, support agent, back-office user

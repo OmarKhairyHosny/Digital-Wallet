@@ -33,8 +33,9 @@ A Holder can do five things and nothing else:
 ### 3.1 Sign-up
 
 - Sign-up needs a **Username**, a **Display Name**, and a way to sign in.
-- A Username is unique, case-insensitive, and can never be changed.
-- A Display Name can be changed by its Holder at any time.
+- A Username is unique, case-insensitive, and can never be changed. It is 3 to 20 characters, using letters, digits, and underscore only, and is stored in lowercase.
+- A Display Name is 1 to 50 characters of plain text. Its Holder can change it at any time.
+- Display Names are not unique. Two Holders may show the same name; the Username shown beside it is what tells them apart.
 - A new Holder starts Unverified with an empty Wallet.
 - Nothing stops one human from signing up as several Holders. There are no age checks, email confirmation, or phone numbers.
 
@@ -112,7 +113,9 @@ Limits depend on the Holder's **Verification Tier**.
 
 - A Holder becomes Verified by submitting a **Verification Request** with a full name and a pretend ID number.
 - The ID number is pretend data only. The product must never ask for or store a real national ID.
-- An Operator approves or rejects the request, giving a reason. Only an Operator can make a Holder Verified.
+- A Holder can have only one Verification Request open at a time.
+- An Operator approves or rejects the request, giving a free-text reason. Only an Operator can make a Holder Verified.
+- When rejecting, the Operator also picks a **Rejection Reason** from a fixed list, such as "name doesn't match" or "ID number invalid". The Holder sees that short reason. The Operator's free-text reason stays internal.
 - A Holder whose request was rejected may submit another.
 - Verification is one-way. A Verified Holder is never moved back to Unverified.
 
@@ -129,6 +132,7 @@ An Operator can do exactly these things:
 Rules:
 
 - Every viewing of a Holder, every Freeze, every lifting of a Freeze, and every Verification decision creates an **Operator Action** recording who, when, and a required reason.
+- One reason covers one continuous look at one Holder: their Wallet, History, and Verification Requests together. Coming back to that Holder later, or opening a different Holder, needs a new reason.
 - The two work lists need no reason. They show only the Username, what the item is, and how long it has waited. Opening a Holder from a list is a viewing and needs a reason.
 - Nobody can edit or delete an Operator Action. Holders never see Operator Actions.
 - Operators are set up outside the product. There is no Operator sign-up.
@@ -140,6 +144,7 @@ Rules:
 - A Transfer to a frozen Wallet is Rejected and the sender's money stays where it was.
 - Anything already Pending when the Freeze was applied finishes normally.
 - The Holder can still sign in and see their balance and History. They are told plainly that the Wallet is frozen and what they cannot do. They are not told the reason or which Operator did it.
+- A Freeze stops Movements only. A frozen Holder can still change their Display Name and submit a Verification Request.
 - A Freeze has no expiry. It lasts until an Operator lifts it.
 
 ## 10. What people can see
@@ -149,12 +154,15 @@ Rules:
 - There is no searching or browsing of Holders. A Holder gets a result only for an exact Username, and sees only that Username and its Display Name.
 - When the system Rejects a request because of the Holder's own situation (not enough money, their limits, their Freeze), it tells them the specific reason.
 - When a Transfer is Rejected because the recipient is frozen or at their Maximum Balance, the sender sees one generic message, "This holder can't receive this transfer right now", with no reason.
+- When several reasons apply to one Transfer, the sender's own reasons are checked first. A sender who is over their Daily Total, sending to a frozen recipient, is told about their Daily Total.
 - There are no notifications of any kind. A Holder learns what happened when they next look.
 
 ## 11. History
 
 - A Wallet's **History** lists every Movement it was part of, in every state.
-- Each entry shows the amount, the time, the resulting Available and Reserved, and, for a Transfer, the other Holder's Username and the Memo.
+- Each entry shows the amount, the state, and the resulting Available and Reserved.
+- A Transfer entry shows its one time, the other Holder's Username, and the Memo.
+- A Top-up or Withdrawal entry shows both the time it was requested and the time it finished. While it is Pending, it shows only the time it was requested.
 - History is permanent. Nobody can edit or delete an entry.
 - Rejected requests are not Movements and do not appear in History.
 
@@ -162,7 +170,7 @@ Rules:
 
 These are required for v1. This document states the need only; the design belongs to the architecture step.
 
-- **Sign-in security**: multi-factor authentication, sessions, tokens, and revocation.
+- **Sign-in security**: multi-factor authentication, sessions, tokens, and revocation. Multi-factor authentication is required for both Holders and Operators.
 - **Roles**: only a Holder can act on their own Wallet, and only an Operator can perform Operator Actions.
 
 ## 13. Out of scope for v1
@@ -202,12 +210,7 @@ Every v1 feature travels the full path: GitHub issue, built by an agent, reviewe
 
 ## 15. Open questions
 
-None of these blocks the architecture step. Each has a working assumption that stands until someone decides otherwise.
+Neither of these blocks the architecture step. Each has a working assumption that stands until someone decides otherwise.
 
-1. **Does a Holder see why their Verification Request was rejected?** The Operator must give a reason, and Holders never see Operator Actions. *Assumption: the Holder is told the request was rejected, but not the reason.*
-2. **Can a Holder have more than one Verification Request open at once?** *Assumption: no, one at a time.*
-3. **What can a frozen Holder still do besides look?** A Freeze is defined as stopping Movements. *Assumption: a frozen Holder can still change their Display Name and submit a Verification Request.*
-4. **Which reason wins when several apply to one Transfer?** For example, the sender is over their Daily Total and the recipient is frozen. *Assumption: the sender's own reasons are checked first, so they see the specific one.*
-5. **How much viewing does one Operator reason cover?** *Assumption: one reason covers one continuous look at one Holder (Wallet, History, and Verification Requests together).*
-6. **What are the rules for a Username and a Display Name?** Allowed characters and lengths are undecided. Display Names are not unique, so two Holders can show the same name at the confirmation step. *Assumption: accepted for v1, because the Username shown beside it is unique.*
-7. **Who must use multi-factor authentication?** Holders, Operators, or both. *Left to the architecture step; noted here because it is a business choice as much as a technical one.*
+1. **What is the full list of Rejection Reasons?** Two are known: "name doesn't match" and "ID number invalid". *Assumption: those two plus "other", until the list is settled.*
+2. **Does "letters" in a Username mean English letters only?** A Username is stored in lowercase, which only some alphabets have. *Assumption: English letters a to z only. A Display Name may use any alphabet.*
