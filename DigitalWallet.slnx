@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Wallet.Database/Wallet.Database.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj" />
+  </Folder>
+</Solution>

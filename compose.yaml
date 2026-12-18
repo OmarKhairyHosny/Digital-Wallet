@@ -1,0 +1,25 @@
+# PostgreSQL only (ADR 0015). The wallet and the simulator run directly with the .NET tools.
+# The major version is pinned (ADR 0004) and must match CI (ADR 0018).
+# Values come from the git-ignored .env; copy .env.example to .env once.
+name: digital-wallet
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${WALLET_DB_OWNER_USER:?Copy .env.example to .env first}
+      POSTGRES_PASSWORD: ${WALLET_DB_OWNER_PASSWORD:?Copy .env.example to .env first}
+      POSTGRES_DB: ${WALLET_DB_NAME:?Copy .env.example to .env first}
+    ports:
+      - "127.0.0.1:${WALLET_DB_PORT:?Copy .env.example to .env first}:5432"
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/<major>.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username $${POSTGRES_USER} --dbname $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
