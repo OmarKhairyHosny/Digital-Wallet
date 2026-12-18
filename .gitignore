@@ -1,0 +1,14 @@
+# Local configuration (ADR 0015). .env.example is the committed list of settings.
+.env
+
+# Build output
+bin/
+obj/
+
+# Test output
+TestResults/
+
+# Editor and IDE state
+.vs/
+.idea/
+*.user
