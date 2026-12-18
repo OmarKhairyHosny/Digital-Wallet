@@ -67,7 +67,7 @@ public sealed class RowLockTests(MigratedDatabase database) : IClassFixture<Migr
 
         await using var second = await database.OpenConnectionAsync(cancellationToken);
         await using var secondTransaction = await second.BeginTransactionAsync(cancellationToken);
-        await SetLockTimeoutAsync(secondTransaction, "200ms", cancellationToken);
+        await SetLockTimeoutAsync(secondTransaction, TimeSpan.FromMilliseconds(200), cancellationToken);
 
         var error = await Assert.ThrowsAsync<PostgresException>(
             () => LockRowsAsync(secondTransaction, [row], cancellationToken).WaitAsync(Patience, cancellationToken));
@@ -75,6 +75,12 @@ public sealed class RowLockTests(MigratedDatabase database) : IClassFixture<Migr
         // 55P03 is PostgreSQL's lock_not_available, which the driver names
         // PostgresErrorCodes.LockNotAvailable.
         Assert.Equal("55P03", error.SqlState);
+
+        // The transaction is over: PostgreSQL refuses anything more in it until it is rolled back.
+        // 25P02 is in_failed_sql_transaction, PostgresErrorCodes.InFailedSqlTransaction.
+        var afterwards = await Assert.ThrowsAsync<PostgresException>(
+            () => LockRowsAsync(secondTransaction, [row], cancellationToken, skipLocked: true));
+        Assert.Equal("25P02", afterwards.SqlState);
     }
 
     /// <summary>
@@ -83,14 +89,17 @@ public sealed class RowLockTests(MigratedDatabase database) : IClassFixture<Migr
     /// </summary>
     private static async Task SetLockTimeoutAsync(
         NpgsqlTransaction transaction,
-        string lockTimeout,
+        TimeSpan lockTimeout,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             "SELECT set_config('lock_timeout', @lock_timeout, true)",
             transaction.Connection,
             transaction);
-        command.Parameters.Add(new NpgsqlParameter<string>("lock_timeout", lockTimeout));
+        // A bare number is read as milliseconds.
+        command.Parameters.Add(new NpgsqlParameter<string>(
+            "lock_timeout",
+            ((long)lockTimeout.TotalMilliseconds).ToString(System.Globalization.CultureInfo.InvariantCulture)));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

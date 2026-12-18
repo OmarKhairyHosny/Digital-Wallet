@@ -12,7 +12,7 @@ namespace Wallet.Database.Migrations;
 
 [DbContext(typeof(WalletDbContext))]
 [Migration("20261218123150_CreateCompatibilityProbe")]
-partial class _20261218123150_CreateCompatibilityProbe
+partial class CreateCompatibilityProbe
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

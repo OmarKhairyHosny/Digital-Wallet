@@ -6,7 +6,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Wallet.Database.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218123150_CreateCompatibilityProbe : Migration
+public partial class CreateCompatibilityProbe : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
