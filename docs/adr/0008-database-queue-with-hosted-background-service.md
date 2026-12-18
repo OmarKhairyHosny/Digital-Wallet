@@ -10,7 +10,7 @@ Work that happens outside a Holder's request is scheduled in PostgreSQL and carr
 - The gap doubles after each attempt without a final answer: 5 seconds, 10, 20, and so on, capped at 1 hour, then hourly for as long as it takes. It never gives up (ADR 0002). The values are configurable so tests can shrink them.
 - A small random jitter is added to each gap, so many Movements that failed together do not all retry in the same second.
 - Due rows are claimed with `SELECT ... FOR UPDATE SKIP LOCKED`, so two workers never wait on or take the same row.
-- A claim is a short lease written in its own quick transaction. The call to the Funding Source is then made holding no lock (ADR 0006). If the worker dies, the lease lapses and another worker picks the row up. If a lapse causes a double call, ADR 0007 makes it harmless.
+- A claim is a lease of 30 seconds, configurable, written in its own quick transaction. The call to the Funding Source is then made holding no lock (ADR 0006). If the worker dies, the lease lapses and another worker picks the row up. If a lapse causes a double call, ADR 0007 makes it harmless.
 - The reconciliation check (ADR 0005) runs the same way every 5 minutes, configurable, and only one copy of the app runs it at a time.
 - The background service runs in the same process as the API in v1, written so it can move to a separate worker process without change.
 

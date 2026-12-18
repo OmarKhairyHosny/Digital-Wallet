@@ -11,7 +11,7 @@ Every action that reads or changes a Wallet's money runs in one database transac
 - Limits are computed under the lock, not stored. The Daily Total and the Pending Top-ups counted by Maximum Balance are summed from the Movements while the Wallet is locked, so there is no counter to drift.
 - The Funding Source account has no stored balance and is never locked. Its balance is the sum of its postings, read only by the reconciliation check. A stored row would make every Holder queue behind every other.
 - Nothing outside the database is ever called while a Wallet lock is held. A request to the Funding Source is sent only after the transaction that created the Pending Movement has committed, and its answer is applied in a new, short transaction.
-- Every transaction sets a short lock timeout (5 seconds unless configured otherwise), so a stuck transaction cannot hold a Wallet forever.
+- Every transaction sets a short lock timeout of 5 seconds, configurable, so a stuck transaction cannot hold a Wallet forever.
 - The database constraints from ADR 0005 remain as a second line of defence.
 
 ## Considered Options

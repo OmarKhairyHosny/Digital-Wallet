@@ -5,7 +5,7 @@ The guarantees are proven mainly by tests that call the API as a client does, ag
 ## Same-instant tests
 
 - A same-instant test prepares N real requests, holds them at a gate, releases them together, and asserts exact outcomes, for example five Completed and five Rejected for insufficient money.
-- A race can pass by luck, so each scenario repeats many times per run.
+- A race can pass by luck, so each scenario repeats 20 times per run. The count is configurable.
 - The scenarios, as a minimum:
   1. Many Transfers draining one Wallet.
   2. Two opposite Transfers between the same pair.

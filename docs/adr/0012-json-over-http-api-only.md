@@ -12,7 +12,7 @@ Clients talk to the wallet through JSON over HTTP with distinct endpoints, descr
 - **Top-ups and Withdrawals answer "accepted, Pending".** The client reads the Movement again later to see the outcome (ADR 0008; the BRD has no notifications). A Transfer answers Completed.
 - **History is read in pages, newest first, using a cursor,** so a page cannot shift while new Movements arrive.
 - **Times are in UTC.** Riyadh time is used only to compute the Daily Total.
-- **Requests are rate-limited** per session, and per network address for unauthenticated calls, across the whole API, using ASP.NET Core's built-in rate limiter. Going over the limit returns status 429 as a Failure, never as a Rejection.
+- **Requests are rate-limited** per session, and per network address for unauthenticated calls, across the whole API, using ASP.NET Core's built-in rate limiter. The limits are 60 requests a minute per session, and 20 a minute per network address when not signed in. Both are configurable. Going over the limit returns status 429 as a Failure, never as a Rejection.
 
 ## The confirmation step
 

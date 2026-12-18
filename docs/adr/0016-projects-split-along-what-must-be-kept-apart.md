@@ -20,6 +20,7 @@ The code is one deployable app divided into a few projects, with the divisions p
 
 - **Boundaries are enforced twice.** Project references make a forbidden dependency a compile error, and architecture tests fail the build on what references cannot express, such as "no money SQL outside `Wallet.Money`" and "no change-tracked type maps to a money table".
 - **`Wallet.Money` keeps a small front.** Everything else uses its handful of operations and never its internals, so the lock-check-write logic of ADR 0006 has one home.
+- **The BRD limit numbers live in code, in one place.** The Movement Maximum, Daily Total, Maximum Balance, and Movement Minimum are named constants in `Wallet.Money` that quote BRD section 6. They are not configuration: changing one is a business decision and goes through a ticket, not a config file.
 - **Code names use glossary terms,** including the _Avoid_ lists: no `Transaction` class for a Movement, no `Account` for a Wallet.
 - **Strict compiler settings for the whole solution.** Nullable checks are on, warnings are errors, and a formatting check runs on every pull request. Package versions are pinned in one file.
 - **Line endings are fixed in the repository,** so a Windows PC and the Linux environments agree.

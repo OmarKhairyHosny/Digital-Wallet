@@ -6,10 +6,10 @@ v1 is not deployed anywhere. It runs only in those three places, so there is no 
 
 ## Rules
 
-- **One Compose file, PostgreSQL only,** pinned to the same major version GitHub Actions uses.
+- **One Compose file, PostgreSQL only,** pinned to PostgreSQL 19, the same major version GitHub Actions uses (ADR 0004, ADR 0018).
 - **Configuration comes only from the environment.** A git-ignored `.env` holds local values. A committed `.env.example` lists every setting with harmless placeholder values, so nothing secret enters the public repository (ADR 0009).
 - **Commands are plain .NET tool commands, not shell scripts.** A developer PC runs PowerShell while the box and GitHub Actions run Linux, so shell scripts would need two copies. The set is: start the database, run migrations as the owner role (ADR 0013), run the wallet, run the simulator, create an Operator (ADR 0010), run unit tests, run database tests.
-- **The commands are documented once, in `AGENTS.md`,** so an agent in any of the three places finds the same instructions.
+- **The commands are documented once, in `AGENTS.md`,** so an agent in any of the three places finds the same instructions. The walking-skeleton ticket writes them, since the commands do not exist until the projects do.
 - **Fixed, documented ports.** The wallet and the simulator each get their own. The simulator's control interface is reachable only on the simulator's port (ADR 0009).
 - **Local encryption keys.** The Data Protection keys from ADR 0010 are kept in a git-ignored folder locally.
 

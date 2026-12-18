@@ -1,6 +1,10 @@
 # PostgreSQL, run in Docker
 
-All data lives in PostgreSQL, pinned to one major version and run in Docker. We chose it because it gives real contention with the simplest locking model, so a passing same-instant test (BRD 14.1) proves our own locking works, and because the identical database runs on a developer machine and in any automated run.
+All data lives in PostgreSQL 19, run in Docker. We chose it because it gives real contention with the simplest locking model, so a passing same-instant test (BRD 14.1) proves our own locking works, and because the identical database runs on a developer machine and in any automated run.
+
+## Version
+
+The rule is: pin the newest stable major version that has an official Docker image, and use the same one in Compose and in CI. On 18 December 2026 that is PostgreSQL 19 (19.0, released 19 November 2026; official image tag `19`). Moving to a later major version is a deliberate change made in both places at once.
 
 ## Considered Options
 
