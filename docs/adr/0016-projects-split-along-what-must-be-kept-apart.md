@@ -12,7 +12,7 @@ The code is one deployable app divided into a few projects, with the divisions p
 | `Wallet.FundingSource` | The interface to the Funding Source, the HTTP client for it, and the callback signature check | Apply an answer by itself; it must call `Wallet.Money` (ADR 0009) |
 | `Wallet.Api` | The HTTP host: the two endpoint areas, rate limiting, background services, wiring | Contain business rules or SQL |
 | `Wallet.Database` | EF Core migrations and the explicit SQL for constraints and permissions (ADR 0013) | Be referenced by running code paths |
-| `Wallet.Admin` | Console commands run with the owner role: migrate, create an Operator | Be reachable over HTTP |
+| `Wallet.Admin` | Console commands run with the owner role: migrate, create an Operator, remove an Operator, list alerts (ADR 0017). Removing an Operator ends their sessions and stops them signing in; their Operator Actions stay on record. | Be reachable over HTTP |
 | `FundingSource.Simulator` | The simulator's logic and its own host (ADR 0009) | Reference any `Wallet.*` project |
 | `Wallet.UnitTests`, `Wallet.DatabaseTests` | The two kinds of tests (ADR 0014) | |
 
