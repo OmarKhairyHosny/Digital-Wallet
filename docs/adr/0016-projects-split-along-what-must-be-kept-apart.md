@@ -1,0 +1,39 @@
+# One deployable app, split into projects along the lines that must be kept apart
+
+The code is one deployable app divided into a few projects, with the divisions placed where two earlier decisions need separation that someone must enforce: Operator code must have no route to code that writes money (G7, ADR 0011), and money SQL must live in exactly one place (ADR 0013). We chose this so that "an Operator moves money" is a compile error rather than a review finding.
+
+## Projects
+
+| Project | Contains | May not |
+|---|---|---|
+| `Wallet.Money` | Ledger, Movements, limits, locking, idempotency, follow-ups, reconciliation. The only project with money SQL. Offers a small set of operations: request a Top-up, make a Transfer, request a Withdrawal, apply an answer, read a Wallet and its History, apply or lift a Freeze. | Know anything about HTTP |
+| `Wallet.Accounts` | Accounts, sign-in, multi-factor authentication, sessions, the fixed kind | Touch money tables |
+| `Wallet.Operators` | The Operator gate and Operator Actions, verification decisions, work lists. Uses only the read and Freeze operations of `Wallet.Money`. | Reference any money-writing operation |
+| `Wallet.FundingSource` | The interface to the Funding Source, the HTTP client for it, and the callback signature check | Apply an answer by itself; it must call `Wallet.Money` (ADR 0009) |
+| `Wallet.Api` | The HTTP host: the two endpoint areas, rate limiting, background services, wiring | Contain business rules or SQL |
+| `Wallet.Database` | EF Core migrations and the explicit SQL for constraints and permissions (ADR 0013) | Be referenced by running code paths |
+| `Wallet.Admin` | Console commands run with the owner role: migrate, create an Operator | Be reachable over HTTP |
+| `FundingSource.Simulator` | The simulator's logic and its own host (ADR 0009) | Reference any `Wallet.*` project |
+| `Wallet.UnitTests`, `Wallet.DatabaseTests` | The two kinds of tests (ADR 0014) | |
+
+## Rules
+
+- **Boundaries are enforced twice.** Project references make a forbidden dependency a compile error, and architecture tests fail the build on what references cannot express, such as "no money SQL outside `Wallet.Money`" and "no change-tracked type maps to a money table".
+- **`Wallet.Money` keeps a small front.** Everything else uses its handful of operations and never its internals, so the lock-check-write logic of ADR 0006 has one home.
+- **Code names use glossary terms,** including the _Avoid_ lists: no `Transaction` class for a Movement, no `Account` for a Wallet.
+- **Strict compiler settings for the whole solution.** Nullable checks are on, warnings are errors, and a formatting check runs on every pull request. Package versions are pinned in one file.
+- **Line endings are fixed in the repository,** so a Windows PC and the Linux environments agree.
+
+## Sensitive areas
+
+`Wallet.Money`, `Wallet.Accounts`, and `Wallet.Database` (migrations) are sensitive areas: a mistake in them can break a money guarantee, sign-in security, or the database's own protections. A ticket that changes any of them uses the Pair lane, built with the developer watching. The Box and Cloud lanes never take such a ticket on their own. `AGENTS.md` carries the same rule so every agent sees it.
+
+## Considered Options
+
+- **One web project, organised by folders.** Not chosen: the fastest build, but G7 and ADR 0013 would rest on convention and review alone.
+- **Classic layers as separate projects (domain, application, infrastructure, API).** Not chosen: layers cut across features, so Operator code and money code would sit together in every layer, and logic that is a database transaction fits poorly into a pure domain layer.
+
+## Consequences
+
+- There are more projects to build than a single web project, and the boundaries need architecture tests to stay honest.
+- A ticket that touches a sensitive area cannot be handed off unattended, which slows it down on purpose.
