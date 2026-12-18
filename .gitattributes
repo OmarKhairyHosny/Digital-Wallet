@@ -1,0 +1,2 @@
+# workflow kit: the pre-push hook is a shell script
+scripts/hooks/pre-push text eol=lf

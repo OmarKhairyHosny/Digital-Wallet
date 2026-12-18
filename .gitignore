@@ -12,3 +12,6 @@ TestResults/
 .vs/
 .idea/
 *.user
+
+# workflow kit: gate reports and install notes
+artifacts/

@@ -1,0 +1,79 @@
+# .github/workflows/verify.yml
+# Runs the gate (scripts/gate.ps1) on every pull request: the same checks and the same
+# test commands that run on your PC. Mark the check "verify" as required in the branch
+# protection of your main branch.
+name: Verify
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The database tests need a PostgreSQL 18, the same major version as compose.yaml
+    # (ADR 0004, ADR 0018). The password is a placeholder for this throwaway container.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: wallet_owner
+          POSTGRES_PASSWORD: ci-placeholder-password
+          POSTGRES_DB: wallet
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username wallet_owner --dbname wallet"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      WALLET_DB_OWNER_CONNECTION_STRING: Host=localhost;Port=5432;Username=wallet_owner;Password=ci-placeholder-password;Database=wallet
+    steps:
+      # The pull request's own commit, with full history so the gate can find where the
+      # branch split from the base branch. No GitHub key is left on disk.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+
+      # Downloads what the tests need (ciSetupCommands in scripts/gate.config.json).
+      - name: Download what the tests need
+        run: |
+          mapfile -t commands < <(jq -r '.ciSetupCommands[]?' scripts/gate.config.json)
+          for command in "${commands[@]}"; do
+            echo "::group::$command"
+            bash -c "$command"
+            echo "::endgroup::"
+          done
+
+      # As "human": a person opened or will review this pull request, so a change to a
+      # protected file is a warning here, not a failure. Agent lanes run the gate as "agent"
+      # before they hand over.
+      - name: Run the gate
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # Without this line the step would end with the result of "tee", and a failed
+          # gate would look like a pass.
+          set -o pipefail
+          pwsh -NoProfile -File scripts/gate.ps1 -Base "origin/$BASE_REF" -Actor human \
+            | tee "$RUNNER_TEMP/gate.txt"
+
+      - name: Show the gate result
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/gate.txt" ]; then
+            { echo '```text'; tail -n 25 "$RUNNER_TEMP/gate.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
