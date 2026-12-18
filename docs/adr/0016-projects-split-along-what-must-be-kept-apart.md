@@ -6,7 +6,7 @@ The code is one deployable app divided into a few projects, with the divisions p
 
 | Project | Contains | May not |
 |---|---|---|
-| `Wallet.Money` | Ledger, Movements, limits, locking, idempotency, follow-ups, reconciliation. The only project with money SQL. Offers a small set of operations: request a Top-up, make a Transfer, request a Withdrawal, apply an answer, read a Wallet and its History, apply or lift a Freeze. | Know anything about HTTP |
+| `Wallet.Money` | Ledger, Movements, limits, locking, idempotency, follow-ups, reconciliation. The only project with money SQL. Offers a small set of operations: open a Wallet, request a Top-up, make a Transfer, request a Withdrawal, apply an answer, read a Wallet and its History, apply or lift a Freeze. | Know anything about HTTP |
 | `Wallet.Accounts` | Accounts, sign-in, multi-factor authentication, sessions, the fixed kind | Touch money tables |
 | `Wallet.Operators` | The Operator gate and Operator Actions, verification decisions, work lists. Uses only the read and Freeze operations of `Wallet.Money`. | Reference any money-writing operation |
 | `Wallet.FundingSource` | The interface to the Funding Source, the HTTP client for it, and the callback signature check | Apply an answer by itself; it must call `Wallet.Money` (ADR 0009) |
@@ -20,6 +20,7 @@ The code is one deployable app divided into a few projects, with the divisions p
 
 - **Boundaries are enforced twice.** Project references make a forbidden dependency a compile error, and architecture tests fail the build on what references cannot express, such as "no money SQL outside `Wallet.Money`" and "no change-tracked type maps to a money table".
 - **`Wallet.Money` keeps a small front.** Everything else uses its handful of operations and never its internals, so the lock-check-write logic of ADR 0006 has one home.
+- **A Wallet is opened inside the sign-up transaction.** Sign-up calls the open-a-Wallet operation of `Wallet.Money` in the same transaction that creates the Holder's account, so a Holder without a Wallet cannot exist (BRD section 2). `Wallet.Accounts` still never touches a money table itself.
 - **The BRD limit numbers live in code, in one place.** The Movement Maximum, Daily Total, Maximum Balance, and Movement Minimum are named constants in `Wallet.Money` that quote BRD section 6. They are not configuration: changing one is a business decision and goes through a ticket, not a config file.
 - **Code names use glossary terms,** including the _Avoid_ lists: no `Transaction` class for a Movement, no `Account` for a Wallet.
 - **Strict compiler settings for the whole solution.** Nullable checks are on, warnings are errors, and a formatting check runs on every pull request. Package versions are pinned in one file.
