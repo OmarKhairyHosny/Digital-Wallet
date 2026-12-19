@@ -1,6 +1,7 @@
 {
   "base": "origin/main",
   "testCommands": [
+    "dotnet format DigitalWallet.slnx --verify-no-changes",
     "dotnet test --project tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj"
   ],
   "testPaths": [
