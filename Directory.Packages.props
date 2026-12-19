@@ -22,6 +22,10 @@
   <ItemGroup>
     <!-- Test packages. -->
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
+    <!-- Starts a host in memory for HTTP tests (#9, #10). -->
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
+    <!-- A clock that tests can move forward (#9, ADR 0014). -->
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
   </ItemGroup>
 
 </Project>
