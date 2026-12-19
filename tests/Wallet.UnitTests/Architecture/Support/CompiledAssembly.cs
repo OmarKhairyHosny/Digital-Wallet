@@ -15,14 +15,11 @@ internal sealed record UsedType(string Assembly, string Namespace, string FullNa
 /// </summary>
 internal sealed class CompiledAssembly
 {
-    private CompiledAssembly(string name, IReadOnlyList<string> referencedAssemblies, IReadOnlyList<UsedType> usedTypes)
+    private CompiledAssembly(IReadOnlyList<string> referencedAssemblies, IReadOnlyList<UsedType> usedTypes)
     {
-        Name = name;
         ReferencedAssemblies = referencedAssemblies;
         UsedTypes = usedTypes;
     }
-
-    public string Name { get; }
 
     public IReadOnlyList<string> ReferencedAssemblies { get; }
 
@@ -55,7 +52,7 @@ internal sealed class CompiledAssembly
             }
         }
 
-        return new CompiledAssembly(name, referencedAssemblies, usedTypes);
+        return new CompiledAssembly(referencedAssemblies, usedTypes);
     }
 
     private static UsedType? Describe(MetadataReader metadata, TypeReferenceHandle handle)

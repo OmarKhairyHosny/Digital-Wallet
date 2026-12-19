@@ -15,6 +15,9 @@ internal sealed record SourceProject(
 {
     public static IReadOnlyDictionary<string, SourceProject> All { get; } = LoadAll();
 
+    /// <summary>Whether a project or assembly name is one of the wallet's own, <c>Wallet.*</c>.</summary>
+    public static bool IsWallet(string name) => name.StartsWith("Wallet.", StringComparison.Ordinal);
+
     public static SourceProject Named(string name) =>
         All.TryGetValue(name, out var project)
             ? project

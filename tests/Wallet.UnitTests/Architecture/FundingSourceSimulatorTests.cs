@@ -12,18 +12,12 @@ public sealed class FundingSourceSimulatorTests
     [Fact]
     public void The_simulator_project_references_no_Wallet_project_directly_or_through_another()
     {
-        var walletProjects = SourceProject.Named(Simulator).ReachableProjects()
-            .Where(name => name.StartsWith("Wallet.", StringComparison.Ordinal));
-
-        Assert.Empty(walletProjects);
+        Assert.DoesNotContain(SourceProject.Named(Simulator).ReachableProjects(), SourceProject.IsWallet);
     }
 
     [Fact]
     public void The_compiled_simulator_uses_no_Wallet_assembly()
     {
-        var walletAssemblies = CompiledAssembly.Named(Simulator).ReferencedAssemblies
-            .Where(name => name.StartsWith("Wallet.", StringComparison.Ordinal));
-
-        Assert.Empty(walletAssemblies);
+        Assert.DoesNotContain(CompiledAssembly.Named(Simulator).ReferencedAssemblies, SourceProject.IsWallet);
     }
 }

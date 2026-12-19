@@ -18,7 +18,7 @@ public sealed class HttpTests
 
     public static TheoryData<string> WalletProjectsOtherThanTheApi => new(
         SourceProject.All.Keys
-            .Where(name => name.StartsWith("Wallet.", StringComparison.Ordinal) && name != "Wallet.Api")
+            .Where(name => SourceProject.IsWallet(name) && name != "Wallet.Api")
             .Order(StringComparer.Ordinal));
 
     [Theory]
