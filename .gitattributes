@@ -13,3 +13,6 @@ scripts/hooks/pre-push text eol=lf
 *.ico binary
 *.pdf binary
 *.zip binary
+
+# workflow kit: shell scripts keep Unix line ends
+scripts/*.sh text eol=lf

@@ -159,6 +159,12 @@ jobs:
           bwrap --version
           socat -V | head -n 1
 
+      # The database the tests need, when scripts/gate.config.json asks for one
+      # (services.postgres). It runs before the lock-down, and the agent's tests reach it
+      # through PostgreSQL's local socket, which the sandbox allows. See the script.
+      - name: Start the database
+        run: bash scripts/gate-services.sh
+
       # The agent's commands get no internet. So everything the tests need is downloaded and
       # built once here, before the agent starts: the commands under ciSetupCommands and
       # cloud.warmupCommands in scripts/gate.config.json. This step holds no secret and runs
@@ -345,6 +351,11 @@ jobs:
             echo "::error::The change touches .github/, .claude/ or the gate scripts. Stopping before anything runs."
             exit 1
           fi
+
+      # The database the tests need, when scripts/gate.config.json asks for one. The step
+      # above made sure the change did not touch that file or the script.
+      - name: Start the database
+        run: bash scripts/gate-services.sh
 
       # Downloads what the tests need (ciSetupCommands in scripts/gate.config.json). The
       # step above made sure the change did not touch that file.

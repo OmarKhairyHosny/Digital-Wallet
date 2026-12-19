@@ -18,24 +18,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The database tests need a PostgreSQL 18, the same major version as compose.yaml
-    # (ADR 0004, ADR 0018). The password is a placeholder for this throwaway container.
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: wallet_owner
-          POSTGRES_PASSWORD: ci-placeholder-password
-          POSTGRES_DB: wallet
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready --username wallet_owner --dbname wallet"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
-    env:
-      WALLET_DB_OWNER_CONNECTION_STRING: Host=localhost;Port=5432;Username=wallet_owner;Password=ci-placeholder-password;Database=wallet
+    # A PostgreSQL database for the tests: set "services.postgres" in
+    # scripts/gate.config.json, and the step "Start the database" below starts it (the
+    # Cloud lane does the same). Another service, such as Redis: add a "services:" block
+    # here (see GitHub's documentation on service containers).
     steps:
       # The pull request's own commit, with full history so the gate can find where the
       # branch split from the base branch. No GitHub key is left on disk.
@@ -47,6 +33,11 @@ jobs:
 
       - name: Setup .NET
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+
+      # The database the tests need, when scripts/gate.config.json asks for one
+      # (services.postgres). Without that setting this step does nothing.
+      - name: Start the database
+        run: bash scripts/gate-services.sh
 
       # Downloads what the tests need (ciSetupCommands in scripts/gate.config.json).
       - name: Download what the tests need

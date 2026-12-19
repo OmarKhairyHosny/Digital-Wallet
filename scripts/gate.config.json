@@ -38,13 +38,24 @@
   ],
   "cloud": {
     "warmupCommands": [
+      "dotnet format DigitalWallet.slnx --verify-no-changes",
       "dotnet test --project tests/Wallet.UnitTests/Wallet.UnitTests.csproj",
       "dotnet test --project tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj",
       "dotnet build-server shutdown"
     ],
     "agentCommands": [
       "dotnet build",
-      "dotnet test"
+      "dotnet test",
+      "dotnet format DigitalWallet.slnx --verify-no-changes"
     ]
+  },
+  "services": {
+    "postgres": {
+      "version": "18",
+      "user": "app",
+      "database": "app",
+      "env": "WALLET_DB_OWNER_CONNECTION_STRING",
+      "connectionString": "Host={host};Port={port};Username={user};Database={database}"
+    }
   }
 }
