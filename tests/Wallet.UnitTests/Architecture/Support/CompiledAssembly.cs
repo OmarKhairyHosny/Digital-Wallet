@@ -144,7 +144,10 @@ internal sealed class CompiledAssembly
                     tokens.Add(il.ReadInt32());
                     break;
                 case OperandType.InlineSwitch:
-                    il.Offset += 4 * il.ReadInt32();
+                    // Read the count first: in "il.Offset += 4 * il.ReadInt32()" the offset
+                    // is taken before the read moves past the count, so it lands 4 bytes short.
+                    var count = il.ReadInt32();
+                    il.Offset += 4 * count;
                     break;
                 case OperandType.InlineNone:
                     break;
