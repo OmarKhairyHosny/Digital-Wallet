@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Console commands run with the owner role (ADR 0016, ADR 0017). Never reachable over HTTP. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wallet.Accounts\Wallet.Accounts.csproj" />
+    <ProjectReference Include="..\Wallet.Database\Wallet.Database.csproj" />
+  </ItemGroup>
+
+</Project>

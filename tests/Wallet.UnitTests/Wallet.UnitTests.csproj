@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Fast tests that need no database and no Docker (ADR 0014), including the
+       architecture tests that keep the ADR 0016 project boundaries honest. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="IfDifferent" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- Every project under src/, so the architecture tests can read each compiled
+       assembly from beside the tests. Nothing here needs a database to run. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FundingSource.Simulator\FundingSource.Simulator.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Accounts\Wallet.Accounts.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Admin\Wallet.Admin.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Api\Wallet.Api.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Database\Wallet.Database.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.FundingSource\Wallet.FundingSource.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Money\Wallet.Money.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Operators\Wallet.Operators.csproj" />
+  </ItemGroup>
+
+</Project>
