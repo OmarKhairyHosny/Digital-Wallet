@@ -1,8 +1,16 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/FundingSource.Simulator/FundingSource.Simulator.csproj" />
+    <Project Path="src/Wallet.Accounts/Wallet.Accounts.csproj" />
+    <Project Path="src/Wallet.Admin/Wallet.Admin.csproj" />
+    <Project Path="src/Wallet.Api/Wallet.Api.csproj" />
     <Project Path="src/Wallet.Database/Wallet.Database.csproj" />
+    <Project Path="src/Wallet.FundingSource/Wallet.FundingSource.csproj" />
+    <Project Path="src/Wallet.Money/Wallet.Money.csproj" />
+    <Project Path="src/Wallet.Operators/Wallet.Operators.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj" />
+    <Project Path="tests/Wallet.UnitTests/Wallet.UnitTests.csproj" />
   </Folder>
 </Solution>
