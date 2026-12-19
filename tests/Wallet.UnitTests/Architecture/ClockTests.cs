@@ -8,8 +8,9 @@ namespace Wallet.UnitTests.Architecture;
 /// </summary>
 public sealed class ClockTests
 {
-    // The one place that may name the system clock: it registers it as the app's clock.
-    private const string Host = "Wallet.Api";
+    // The one method that may name the system clock: it registers it as the app's clock.
+    // Any other method, in the host or elsewhere, must take the time from the registered clock.
+    private const string RegistrationSite = "Wallet.Api.WalletApi.CreateBuilder";
 
     // Each read of the system time, as the compiled code names it.
     private static readonly string[] SystemTimeReads =
@@ -25,11 +26,6 @@ public sealed class ClockTests
 
     public static TheoryData<string> Projects => new(SourceProject.All.Keys.Order(StringComparer.Ordinal));
 
-    public static TheoryData<string> ProjectsOtherThanTheHost => new(
-        SourceProject.All.Keys
-            .Where(name => name != Host)
-            .Order(StringComparer.Ordinal));
-
     [Theory]
     [MemberData(nameof(Projects))]
     public void A_project_never_reads_the_system_time_directly(string name)
@@ -41,10 +37,19 @@ public sealed class ClockTests
     }
 
     [Theory]
-    [MemberData(nameof(ProjectsOtherThanTheHost))]
-    public void Only_the_host_names_the_system_clock(string name)
+    [MemberData(nameof(Projects))]
+    public void Only_the_registration_site_names_the_system_clock(string name)
     {
-        Assert.DoesNotContain(SystemClock, UsedMembers(name));
+        // Listed, so a failure names every method that reads the system clock at once.
+        var callers = CompiledAssembly.Named(name).Calls
+            .Where(call => call.Member.Type.FullName + "." + call.Member.Name == SystemClock)
+            .Select(call => call.Caller)
+            .Where(caller => caller != RegistrationSite)
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Empty(callers);
     }
 
     private static IEnumerable<string> UsedMembers(string name) =>
