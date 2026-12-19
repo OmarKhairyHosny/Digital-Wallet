@@ -1,2 +1,17 @@
+# Line endings are fixed in the repository (ADR 0016): every text file is stored and
+# checked out with LF, whatever core.autocrlf says, so a Windows PC and the Linux
+# environments see the same bytes. .editorconfig asks for LF to match.
+* text=auto eol=lf
+
 # workflow kit: the pre-push hook is a shell script
 scripts/hooks/pre-push text eol=lf
+
+# Binary files are never touched.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.dll binary
+*.exe binary
