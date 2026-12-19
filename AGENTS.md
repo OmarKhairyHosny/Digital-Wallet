@@ -1,7 +1,6 @@
 ## Project notes
 
-- **Domain words live in `GLOSSARY.md`.** This repository has no `CONTEXT.md`, so wherever the kit block below says `CONTEXT.md`, read `GLOSSARY.md`.
-- **`gh` is run only through `scripts/gh.ps1`.**
+- **At the end of every ticket, list each file you created or changed, with one line on what it is for.**
 
 ## Sensitive areas
 
@@ -44,21 +43,15 @@ A person ships a finished branch with `scripts/ship.ps1` (gate, push, pull
 request) and sets up GitHub with `scripts/github-setup.ps1`. Agents never run
 these and never merge.
 
+## GitHub and tickets
+
+Tickets are GitHub issues on this repository. Run `gh` through `scripts/gh.ps1`,
+never plain `gh`: the script uses this project's GitHub login, and the guardrail
+hook blocks plain `gh`. See `docs/agents/issue-tracker.md` and
+`docs/agents/triage-labels.md`.
+
 ## Domain language
 
-If `CONTEXT.md` exists, read it before naming things and use its terms.
-
-## Agent skills
-
-### Issue tracker
-
-Tickets are GitHub issues on this repository. Run `gh` through `scripts/gh.ps1`, never plain `gh`: the script uses this project's GitHub login, and the guardrail hook blocks plain `gh`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five default triage labels plus lane, type and security labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single context: `CONTEXT.md` and `docs/adr/` at the repository root. See `docs/agents/domain.md`.
+If `GLOSSARY.md` (or `GLOSSARY-MAP.md`) exists, read it before naming things and
+use its terms. Decisions are in `docs/adr/`. See `docs/agents/domain.md`.
 <!-- kit:end -->

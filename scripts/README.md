@@ -44,6 +44,39 @@ folder and checks that the gate catches each one. It does not touch this project
 | `ciSetupCommands` | GitHub only: commands that download what the tests need, run before the gate (for example `npm ci`) |
 | `cloud.warmupCommands` | Cloud lane: run once with internet before the agent starts, because the agent has none (for example the test commands, so everything is built) |
 | `cloud.agentCommands` | Cloud lane: the command starts the agent may run, for example `npm test` |
+| `services.postgres` | GitHub only: a PostgreSQL database for the tests, see below |
+
+## A database for the tests on GitHub
+
+With `services.postgres` in `gate.config.json`, `gate-services.sh` starts
+PostgreSQL in `verify.yml` and in both test jobs of the Cloud lane:
+
+```json
+"services": {
+  "postgres": {
+    "version": "18",
+    "user": "app",
+    "database": "app",
+    "env": "ConnectionStrings__Default",
+    "connectionString": "Host={host};Port={port};Username={user};Database={database}"
+  }
+}
+```
+
+The tests get the connection string in the variable named by `env`, with
+`{host}`, `{port}`, `{user}` and `{database}` filled in. The user may create
+databases and roles but is not a superuser, so row-level security and grants
+still apply in the tests.
+
+The connection uses PostgreSQL's local socket (`{host}` is
+`/var/run/postgresql`) and no password, on purpose: the Cloud agent's sandbox
+has no network but allows local sockets, and Claude Code removes any variable
+whose value holds a password before the agent's commands see it. Write the
+connection string without a password, and keep `{host}` in it. For Node.js or
+Python use `postgresql://{user}@/{database}?host={host}&port={port}`.
+
+On your own PC the tests use your own database and your own value of that
+variable. Never run `gate-services.sh` there.
 
 ## What the test check can miss
 
