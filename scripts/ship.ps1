@@ -66,11 +66,13 @@ function Stop-Here([string]$Message, [int]$Code = 1) {
 # Run a native command. Writes its stdout lines to the pipeline (wrap the call in @( ) to
 # get a list); the exit code is left in $script:LastExit. Error output is shown to the
 # user unless -Quiet.
-function Invoke-Native([string]$File, [string[]]$Arguments, [switch]$Quiet) {
+function Invoke-Native([string]$File, [string[]]$Arguments, [switch]$Quiet, [switch]$All) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        if ($Quiet) { $out = & $File @Arguments 2>$null } else { $out = & $File @Arguments }
+        if ($Quiet) { $out = & $File @Arguments 2>$null }
+        elseif ($All) { $out = & $File @Arguments 2>&1 }
+        else { $out = & $File @Arguments }
         $script:LastExit = $LASTEXITCODE
     } finally { $ErrorActionPreference = $old }
     $out | ForEach-Object { [string]$_ }
@@ -169,7 +171,8 @@ try {
     }
     if (-not $Title) { $Title = Get-First 'git' @('log', '-1', '--format=%s') }
 
-    $existing = Get-First 'gh' @('pr', 'list', '--repo', $repo, '--head', $branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""')
+    # The jq text must stay free of double quotes: Windows PowerShell 5.1 drops them.
+    $existing = Get-First 'gh' @('pr', 'list', '--repo', $repo, '--head', $branch, '--state', 'open', '--json', 'url', '--jq', '.[].url')
 
     $bodyPath = $null
     if ($BodyFile) {
@@ -230,11 +233,20 @@ try {
     } else {
         $prArgs = @('pr', 'create', '--repo', $repo, '--base', $baseBranch, '--head', $branch, '--title', (Format-Arg $Title), '--body-file', $bodyPath)
         if ($Draft) { $prArgs += '--draft' }
-        $created = @(Invoke-Native 'gh' $prArgs | Where-Object { $_ })
-        if ($script:LastExit -ne 0) { Stop-Here "the branch is pushed, but opening the pull request failed (exit $($script:LastExit)). Run ship again to retry only that." }
+        $created = @(Invoke-Native 'gh' $prArgs -All | Where-Object { $_ })
         $prUrl = ''
-        foreach ($l in $created) { if ($l -match '^https://') { $prUrl = $l.Trim() } }
-        Write-Host "ship: pull request opened: $prUrl"
+        foreach ($l in $created) { if ($l -match '(https://\S+/pull/[0-9]+)') { $prUrl = $Matches[1] } }
+        if ($script:LastExit -ne 0) {
+            # gh refuses a second pull request for the same branch and names the open one.
+            if ($prUrl -and (($created -join ' ') -match 'already exists')) {
+                Write-Host "ship: the pull request was already open and now has the new commits: $prUrl"
+            } else {
+                Write-Host ($created -join "`n")
+                Stop-Here "the branch is pushed, but opening the pull request failed (exit $($script:LastExit)). Run ship again to retry only that."
+            }
+        } else {
+            Write-Host "ship: pull request opened: $prUrl"
+        }
     }
 
     # ------------------------------------------------------------ 5 review

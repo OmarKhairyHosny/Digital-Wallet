@@ -143,6 +143,7 @@ $labels = @(
     @{ name = 'lane:pair'; color = 'c5def5'; text = 'Runs with a human at the keyboard' },
     @{ name = 'lane:box'; color = 'bfd4f2'; text = 'Runs unattended in a local Docker sandbox' },
     @{ name = 'lane:cloud'; color = '5319e7'; text = 'Runs unattended in the cloud. Only the owner adds it: it starts the Cloud lane' },
+    @{ name = 'needs-human'; color = 'd93f0b'; text = 'The Cloud fix loop stopped: a human takes over' },
     @{ name = 'security'; color = 'b60205'; text = 'A security issue. Pair lane only. No details in a public issue' },
     @{ name = 'bug'; color = 'd73a4a'; text = 'Something is broken' },
     @{ name = 'enhancement'; color = 'a2eeef'; text = 'New or better behaviour' }
