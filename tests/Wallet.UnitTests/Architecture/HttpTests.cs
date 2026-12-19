@@ -10,11 +10,11 @@ public sealed class HttpTests
 {
     private const string AspNetCore = "Microsoft.AspNetCore";
 
-    // Where .NET keeps HTTP, both serving it and calling it.
-    private static readonly string[] HttpAssemblies =
-        [AspNetCore, "System.Net.Http", "System.Net.HttpListener", "Microsoft.Extensions.Http"];
-
-    private static readonly string[] HttpNamespaces = [AspNetCore, "System.Net.Http", "Microsoft.Extensions.Http"];
+    // Where .NET keeps HTTP, as both assembly and namespace names. All of System.Net is
+    // in, not only System.Net.Http: HTTP types such as HttpStatusCode, HttpVersion and
+    // WebHeaderCollection sit in System.Net itself, and Wallet.Money has no use for the
+    // network at all, so no HTTP type there can slip past a list of names.
+    private static readonly string[] HttpPlaces = [AspNetCore, "System.Net", "Microsoft.Extensions.Http"];
 
     public static TheoryData<string> WalletProjectsOtherThanTheApi => new(
         SourceProject.All.Keys
@@ -38,13 +38,15 @@ public sealed class HttpTests
     {
         var money = CompiledAssembly.Named("Wallet.Money");
 
-        Assert.DoesNotContain(money.ReferencedAssemblies, name => HttpAssemblies.Any(http => IsWithin(name, http)));
         Assert.Empty(money.UsedTypes
-            .Where(used => HttpNamespaces.Any(http => IsWithin(used.Namespace, http)))
+            .Where(used => IsHttp(used.Namespace))
             .Select(used => used.FullName));
+        Assert.DoesNotContain(money.ReferencedAssemblies, IsHttp);
     }
 
     private static bool IsAspNetCore(string name) => IsWithin(name, AspNetCore);
+
+    private static bool IsHttp(string name) => HttpPlaces.Any(place => IsWithin(name, place));
 
     // "Microsoft.AspNetCore" is within itself and holds "Microsoft.AspNetCore.Http",
     // but not "Microsoft.AspNetCoreExtras".
