@@ -1,0 +1,43 @@
+# The solution's formatting standard (ADR 0016). Check it with:
+#   dotnet format DigitalWallet.slnx --verify-no-changes
+# and fix it with:
+#   dotnet format DigitalWallet.slnx
+# The ":warning" style rules below are checked by that command, not by the build.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,props,targets,csproj,slnx,xml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+# Usings
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+csharp_using_directive_placement = outside_namespace:warning
+
+# Namespaces
+csharp_style_namespace_declarations = file_scoped:warning
+
+# Braces and new lines
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+
+# Language keywords over framework type names
+dotnet_style_predefined_type_for_locals_parameters_members = true:warning
+dotnet_style_predefined_type_for_member_access = true:warning
+
+# EF Core migrations are generated code: never reformat them.
+[**/Migrations/*.cs]
+generated_code = true

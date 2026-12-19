@@ -1,0 +1,9 @@
+<Project>
+
+  <!-- One standard for every project in the solution (ADR 0016). -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>
