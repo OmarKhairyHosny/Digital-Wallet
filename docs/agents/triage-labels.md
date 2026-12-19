@@ -24,6 +24,7 @@ Edit the right-hand column to match whatever vocabulary you actually use.
 | `lane:box` | Runs unattended in a local Docker sandbox. |
 | `lane:cloud` | Runs unattended in the cloud. |
 | `security` | A security issue. Pair lane only. |
+| `needs-human` | On a Cloud draft PR: the fix loop stopped and a person takes over. |
 
 Lane labels say where a ticket runs. Only the owner adds them. The Cloud lane
 starts only when the owner adds `lane:cloud` to a ticket that already has

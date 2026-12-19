@@ -44,6 +44,7 @@ folder and checks that the gate catches each one. It does not touch this project
 | `ciSetupCommands` | GitHub only: commands that download what the tests need, run before the gate (for example `npm ci`) |
 | `cloud.warmupCommands` | Cloud lane: run once with internet before the agent starts, because the agent has none (for example the test commands, so everything is built) |
 | `cloud.agentCommands` | Cloud lane: the command starts the agent may run, for example `npm test` |
+| `cloud.fix` | Cloud lane: lets a draft PR fix the review bot's blocking findings, see below |
 | `services.postgres` | GitHub only: a PostgreSQL database for the tests, see below |
 
 ## A database for the tests on GitHub
@@ -77,6 +78,43 @@ Python use `postgresql://{user}@/{database}?host={host}&port={port}`.
 
 On your own PC the tests use your own database and your own value of that
 variable. Never run `gate-services.sh` there.
+
+## The Cloud fix loop
+
+`.github/workflows/agent-fix.yml` does nothing until `gate.config.json` on the
+base branch has `cloud.fix`:
+
+```json
+"cloud": {
+  "warmupCommands": [],
+  "agentCommands": [],
+  "fix": {
+    "reviewApp": "my-review-bot",
+    "check": "debate-review",
+    "maxRounds": 2
+  }
+}
+```
+
+| Setting | Meaning |
+| ------- | ------- |
+| `reviewApp` | the review bot's GitHub App name (its slug). Only its review and its check count |
+| `check` | the name of the bot's check; default `debate-review` |
+| `maxRounds` | how many fix rounds one pull request gets, 1 to 5; default 2 |
+
+A round starts when that check ends in failure on the newest commit of an
+open draft PR from a `cloud/issue-N` branch of this repository, without the
+label `needs-human`. The agent gets the ticket (issue N) and the bot's review
+of that commit, may change only the ticket's allowed folders, and its commits
+pass the gate before they are pushed (a plain push, never a force push). Each
+pushed round leaves a comment from `github-actions[bot]`; those comments are
+how rounds are counted. When the rounds are used up, the PR is no longer a
+draft, the agent writes that a finding needs another file or a person, or a
+job fails, the PR gets `needs-human` and a comment that says why.
+
+GitHub starts a workflow from a check only when the check was not made by
+GitHub Actions itself, and only from the workflow file on the default branch,
+so a pull request cannot change how its own fixes are made.
 
 ## What the test check can miss
 
