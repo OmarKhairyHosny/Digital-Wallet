@@ -8,10 +8,15 @@
 
   <ItemGroup>
     <!-- The versions proven against PostgreSQL 18 by Wallet.DatabaseTests (ADR 0004). -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Design-time support for migrations. Keep it at the dotnet-ef version in
+         dotnet-tools.json, which a tool manifest has to hold for itself. -->
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>

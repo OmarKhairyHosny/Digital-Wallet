@@ -2,6 +2,7 @@
 #   dotnet format DigitalWallet.slnx --verify-no-changes
 # and fix it with:
 #   dotnet format DigitalWallet.slnx
+# The ":warning" style rules below are checked by that command, not by the build.
 root = true
 
 [*]

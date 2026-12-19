@@ -13,5 +13,3 @@ scripts/hooks/pre-push text eol=lf
 *.ico binary
 *.pdf binary
 *.zip binary
-*.dll binary
-*.exe binary
