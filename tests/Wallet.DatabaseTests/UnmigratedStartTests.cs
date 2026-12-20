@@ -16,14 +16,14 @@ namespace Wallet.DatabaseTests;
 /// sign in whatever order the test classes run in. The app then reaches the unmigrated
 /// database itself, rather than being refused at sign-in.
 /// </remarks>
-public sealed class UnmigratedStartTests(FreshDatabase database, AdminMigratedDatabase migratedElsewhere)
-    : IClassFixture<FreshDatabase>, IClassFixture<AdminMigratedDatabase>
+public sealed class UnmigratedStartTests(FreshDatabase database, MigratedDatabase migratedElsewhere)
+    : IClassFixture<FreshDatabase>, IClassFixture<MigratedDatabase>
 {
     [Fact]
     public async Task Starting_against_an_unmigrated_database_fails_clearly_and_does_not_migrate_it()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using (await migratedElsewhere.OpenAppConnectionAsync(cancellationToken))
+        await using (await migratedElsewhere.OpenConnectionAsync(cancellationToken))
         {
             // The restricted role can sign in, so a failure below is the migration check's.
         }
