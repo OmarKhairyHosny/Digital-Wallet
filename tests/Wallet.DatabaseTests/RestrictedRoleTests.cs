@@ -8,7 +8,7 @@ namespace Wallet.DatabaseTests;
 /// permission and not a promise in our code (ADR 0013). It works with data; it never
 /// changes structure.
 /// </summary>
-public sealed class RestrictedRoleTests(MigratedDatabase database) : IClassFixture<MigratedDatabase>
+public sealed class RestrictedRoleTests(AdminMigratedDatabase database) : IClassFixture<AdminMigratedDatabase>
 {
     // PostgreSQL's insufficient_privilege, which the driver names
     // PostgresErrorCodes.InsufficientPrivilege. "must be owner of table" is this code too.
@@ -28,7 +28,7 @@ public sealed class RestrictedRoleTests(MigratedDatabase database) : IClassFixtu
     public async Task The_restricted_role_cannot_change_the_structure(string statement)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var connection = await database.OpenConnectionAsync(cancellationToken);
+        await using var connection = await database.OpenAppConnectionAsync(cancellationToken);
         await using var command = new NpgsqlCommand(statement, connection);
 
         var error = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(cancellationToken));
@@ -40,7 +40,7 @@ public sealed class RestrictedRoleTests(MigratedDatabase database) : IClassFixtu
     public async Task The_restricted_role_can_read_and_write_the_data_it_is_granted()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var connection = await database.OpenConnectionAsync(cancellationToken);
+        await using var connection = await database.OpenAppConnectionAsync(cancellationToken);
         var key = Guid.NewGuid().ToString();
 
         var id = await ScalarAsync<long>(
