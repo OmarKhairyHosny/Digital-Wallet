@@ -12,7 +12,7 @@ public static class AccountsDatabase
     /// The setting holding the restricted role's connection string. It comes from the
     /// environment (ADR 0015); <c>Wallet.Admin migrate</c> reads it too, for the role's password.
     /// </summary>
-    public const string ConnectionSetting = "WALLET_DB_APP_CONNECTION_STRING";
+    public const string AppConnectionSetting = "WALLET_DB_APP_CONNECTION_STRING";
 
     // invalid_authorization_specification: the role does not exist.
     // invalid_password: the role exists but has another password, or none yet.

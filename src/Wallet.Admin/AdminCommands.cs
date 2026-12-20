@@ -10,7 +10,7 @@ namespace Wallet.Admin;
 public static class AdminCommands
 {
     private const string OwnerConnectionSetting = WalletDbContextFactory.OwnerConnectionSetting;
-    private const string AppConnectionSetting = Wallet.Accounts.AccountsDatabase.ConnectionSetting;
+    private const string AppConnectionSetting = Wallet.Accounts.AccountsDatabase.AppConnectionSetting;
 
     private const string Usage =
         """

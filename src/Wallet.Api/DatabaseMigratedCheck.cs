@@ -12,11 +12,11 @@ internal sealed class DatabaseMigratedCheck(IConfiguration configuration) : IHos
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        var connectionString = configuration[AccountsDatabase.ConnectionSetting];
+        var connectionString = configuration[AccountsDatabase.AppConnectionSetting];
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
-                $"Set {AccountsDatabase.ConnectionSetting} to the restricted role's connection string. " +
+                $"Set {AccountsDatabase.AppConnectionSetting} to the restricted role's connection string. " +
                 ".env.example shows the value.");
         }
 

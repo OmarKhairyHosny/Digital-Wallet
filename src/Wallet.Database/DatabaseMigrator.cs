@@ -83,11 +83,12 @@ public static class DatabaseMigrator
             await carry.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // AppRole is a constant of ours, never input, so it may sit in the statement.
         await using (var alter = new NpgsqlCommand(
-            """
+            $$"""
             DO $$
             BEGIN
-                EXECUTE format('ALTER ROLE wallet_app PASSWORD %L', current_setting('wallet.app_role_password'));
+                EXECUTE format('ALTER ROLE {{AppRole}} PASSWORD %L', current_setting('wallet.app_role_password'));
             END
             $$
             """,

@@ -11,7 +11,7 @@ namespace Wallet.DatabaseTests.Support;
 public sealed class FreshDatabase : IAsyncLifetime
 {
     private const string OwnerConnectionSetting = WalletDbContextFactory.OwnerConnectionSetting;
-    private const string AppConnectionSetting = Wallet.Accounts.AccountsDatabase.ConnectionSetting;
+    private const string AppConnectionSetting = Wallet.Accounts.AccountsDatabase.AppConnectionSetting;
 
     // Generated here, never taken from input, so it is safe to place in the
     // CREATE and DROP statements, which cannot take a parameter for a name.

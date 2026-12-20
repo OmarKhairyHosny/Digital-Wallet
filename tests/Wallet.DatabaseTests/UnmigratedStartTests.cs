@@ -11,17 +11,28 @@ namespace Wallet.DatabaseTests;
 /// Migrations are a separate step: starting the app against a database that has not been
 /// migrated fails rather than fixing itself (ADR 0013).
 /// </summary>
-public sealed class UnmigratedStartTests(FreshDatabase database) : IClassFixture<FreshDatabase>
+/// <remarks>
+/// Another database is migrated first, so the restricted role exists on the server and can
+/// sign in whatever order the test classes run in. The app then reaches the unmigrated
+/// database itself, rather than being refused at sign-in.
+/// </remarks>
+public sealed class UnmigratedStartTests(FreshDatabase database, AdminMigratedDatabase migratedElsewhere)
+    : IClassFixture<FreshDatabase>, IClassFixture<AdminMigratedDatabase>
 {
     [Fact]
     public async Task Starting_against_an_unmigrated_database_fails_clearly_and_does_not_migrate_it()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        await using (await migratedElsewhere.OpenAppConnectionAsync(cancellationToken))
+        {
+            // The restricted role can sign in, so a failure below is the migration check's.
+        }
+
         var builder = WalletApi.CreateBuilder([]);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [AccountsDatabase.ConnectionSetting] = database.AppConnectionString,
+            [AccountsDatabase.AppConnectionSetting] = database.AppConnectionString,
         });
         await using var app = builder.Build();
 

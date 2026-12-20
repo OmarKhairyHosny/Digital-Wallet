@@ -33,6 +33,12 @@ public sealed class AdminMigrateTests(FreshDatabase database) : IClassFixture<Fr
         Assert.True(await ScalarAsync<bool>(
             "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = 'wallet_app')",
             cancellationToken));
+
+        // The role belongs to the server and may come from another database; its grants
+        // belong to this one, so they prove this database's migration made them.
+        Assert.True(await ScalarAsync<bool>(
+            "SELECT has_table_privilege('wallet_app', 'compatibility_probe', 'SELECT, INSERT, UPDATE, DELETE')",
+            cancellationToken));
     }
 
     private async Task<T> ScalarAsync<T>(string sql, CancellationToken cancellationToken)
