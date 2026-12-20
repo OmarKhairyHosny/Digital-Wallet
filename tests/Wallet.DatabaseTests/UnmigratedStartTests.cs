@@ -28,13 +28,13 @@ public sealed class UnmigratedStartTests(FreshDatabase database, AdminMigratedDa
             // The restricted role can sign in, so a failure below is the migration check's.
         }
 
-        var builder = WalletApi.CreateBuilder([]);
+        var builder = WalletApi.CreateBuilder([$"--{WalletApi.PortSetting}=5098"]);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [AccountsDatabase.AppConnectionSetting] = database.AppConnectionString,
         });
-        await using var app = builder.Build();
+        await using var app = WalletApi.Build(builder);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync(cancellationToken));
 

@@ -13,7 +13,7 @@ public sealed class AppClockTests
     [Fact]
     public async Task The_app_takes_the_time_from_one_registered_time_provider_the_system_clock()
     {
-        await using var app = WalletApi.CreateBuilder([]).Build();
+        await using var app = WalletApi.CreateBuilder(["--WALLET_PORT=5098"]).Build();
 
         var clocks = app.Services.GetServices<TimeProvider>();
 
@@ -26,7 +26,7 @@ public sealed class AppClockTests
         // One minute before midnight in Riyadh (UTC+3).
         var start = new DateTimeOffset(2026, 12, 19, 20, 59, 0, TimeSpan.Zero);
         var clock = new TestClock(start);
-        var builder = WalletApi.CreateBuilder([]);
+        var builder = WalletApi.CreateBuilder(["--WALLET_PORT=5098"]);
         builder.Services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
         await using var app = builder.Build();
 

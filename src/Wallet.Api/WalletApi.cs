@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Wallet.Api;
 
 /// <summary>
@@ -6,9 +8,21 @@ namespace Wallet.Api;
 /// </summary>
 public static class WalletApi
 {
+    /// <summary>
+    /// The environment variable that names the wallet's own port (ADR 0015). The wallet
+    /// does not start without it; <c>.env.example</c> lists it with its value.
+    /// </summary>
+    public const string PortSetting = "WALLET_PORT";
+
+    /// <summary>Every path starts with this (ADR 0012).</summary>
+    public const string PathBase = "/v1";
+
     public static WebApplicationBuilder CreateBuilder(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+
+        var port = ReadPort(builder.Configuration);
+        builder.WebHost.UseUrls(string.Create(CultureInfo.InvariantCulture, $"http://localhost:{port}"));
 
         // The app's one clock: all code takes the time from here, never from the system
         // or the database (ADR 0014).
@@ -16,6 +30,40 @@ public static class WalletApi
 
         // Starting against a database that has not been migrated fails (ADR 0013).
         builder.Services.AddHostedService<DatabaseMigratedCheck>();
+
+        builder.Services.AddProblemDetails();
         return builder;
+    }
+
+    /// <summary>Builds the app and maps its endpoints, all under <see cref="PathBase"/>.</summary>
+    public static WebApplication Build(WebApplicationBuilder builder)
+    {
+        var app = builder.Build();
+
+        var v1 = app.MapGroup(PathBase);
+
+        // Outside the Holder and Operator areas: it needs no session (ADR 0011).
+        v1.MapGet(HealthEndpoint.Path, HealthEndpoint.AnswerAsync);
+
+        return app;
+    }
+
+    private static int ReadPort(IConfiguration configuration)
+    {
+        var value = configuration[PortSetting];
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new InvalidOperationException(
+                $"Set {PortSetting} to the wallet's port; .env.example shows the value.");
+        }
+
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+            || port is < 1 or > 65535)
+        {
+            throw new InvalidOperationException(
+                $"{PortSetting} must be a port number from 1 to 65535, not '{value}'.");
+        }
+
+        return port;
     }
 }
