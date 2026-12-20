@@ -23,6 +23,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Wallet.Admin\Wallet.Admin.csproj" />
+    <ProjectReference Include="..\..\src\Wallet.Api\Wallet.Api.csproj" />
     <ProjectReference Include="..\..\src\Wallet.Database\Wallet.Database.csproj" />
   </ItemGroup>
 
