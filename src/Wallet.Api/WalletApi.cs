@@ -32,6 +32,15 @@ public static class WalletApi
         builder.Services.AddHostedService<DatabaseMigratedCheck>();
 
         builder.Services.AddProblemDetails();
+
+        // One JSON object per entry on the console, each carrying the request's trace ID,
+        // which is its correlation ID (ADR 0017). The framework's own per-request entries
+        // are left out: RequestLogging writes the one entry a request gets.
+        builder.Logging.ClearProviders();
+        builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+        builder.Logging.Configure(options =>
+            options.ActivityTrackingOptions = ActivityTrackingOptions.TraceId | ActivityTrackingOptions.SpanId);
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         return builder;
     }
 
@@ -39,6 +48,8 @@ public static class WalletApi
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var app = builder.Build();
+
+        app.UseMiddleware<RequestLogging>();
 
         var v1 = app.MapGroup(PathBase);
 
