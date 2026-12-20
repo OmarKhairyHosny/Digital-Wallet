@@ -11,6 +11,7 @@ namespace Wallet.DatabaseTests.Support;
 public sealed class FreshDatabase : IAsyncLifetime
 {
     private const string OwnerConnectionSetting = WalletDbContextFactory.OwnerConnectionSetting;
+    private const string AppConnectionSetting = Wallet.Accounts.AccountsDatabase.ConnectionSetting;
 
     // Generated here, never taken from input, so it is safe to place in the
     // CREATE and DROP statements, which cannot take a parameter for a name.
@@ -21,15 +22,44 @@ public sealed class FreshDatabase : IAsyncLifetime
     private NpgsqlDataSource DataSource =>
         _dataSource ?? throw new InvalidOperationException("The database has not been created yet.");
 
+    /// <summary>How the owner role reaches this database: the role that migrates (ADR 0013).</summary>
+    public string OwnerConnectionString => new NpgsqlConnectionStringBuilder(ReadOwnerConnectionString())
+    {
+        Database = _name,
+    }.ConnectionString;
+
+    /// <summary>
+    /// How the restricted role reaches this database: the role the running app uses (ADR 0013).
+    /// The server and port are the owner's. The password is the one in the app connection
+    /// string the environment gives, and none when it gives none, as in CI, where local
+    /// connections need no password.
+    /// Unpooled, so each connection really closes when disposed: an owner that is not a
+    /// superuser, as in CI, may not end the restricted role's connections when it drops
+    /// the database.
+    /// </summary>
+    public string AppConnectionString => new NpgsqlConnectionStringBuilder(ReadOwnerConnectionString())
+    {
+        Database = _name,
+        Username = DatabaseMigrator.AppRole,
+        Password = ReadAppPassword(),
+        Pooling = false,
+    }.ConnectionString;
+
+    /// <summary>
+    /// The settings a command that migrates this database reads: the owner connection
+    /// string pointed at this database, and the app connection string from the environment.
+    /// </summary>
+    public string? Setting(string name) => name switch
+    {
+        OwnerConnectionSetting => OwnerConnectionString,
+        AppConnectionSetting => AppConnectionString,
+        _ => Environment.GetEnvironmentVariable(name),
+    };
+
     public async ValueTask InitializeAsync()
     {
         await RunOnServerAsync($"CREATE DATABASE {_name}");
-
-        var connectionString = new NpgsqlConnectionStringBuilder(ReadOwnerConnectionString())
-        {
-            Database = _name,
-        };
-        _dataSource = NpgsqlDataSource.Create(connectionString);
+        _dataSource = NpgsqlDataSource.Create(OwnerConnectionString);
     }
 
     public async ValueTask DisposeAsync()
@@ -62,6 +92,12 @@ public sealed class FreshDatabase : IAsyncLifetime
         }
 
         return value;
+    }
+
+    private static string? ReadAppPassword()
+    {
+        var value = Environment.GetEnvironmentVariable(AppConnectionSetting);
+        return string.IsNullOrWhiteSpace(value) ? null : new NpgsqlConnectionStringBuilder(value).Password;
     }
 
     private static async Task RunOnServerAsync(string statement)

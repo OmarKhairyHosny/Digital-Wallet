@@ -13,6 +13,9 @@ public static class WalletApi
         // The app's one clock: all code takes the time from here, never from the system
         // or the database (ADR 0014).
         builder.Services.AddSingleton(TimeProvider.System);
+
+        // Starting against a database that has not been migrated fails (ADR 0013).
+        builder.Services.AddHostedService<DatabaseMigratedCheck>();
         return builder;
     }
 }
