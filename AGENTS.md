@@ -2,6 +2,14 @@
 
 - **At the end of every ticket, list each file you created or changed, with one line on what it is for.**
 
+### Writing tickets (from the M1 retro)
+
+- Every ticket has an `## Allowed folders` section, filled in when the ticket is written.
+- A ticket whose changes are all in protected files (rule R4, such as `AGENTS.md`, `.github/` or `scripts/gate*`) gets the lane **Human**, never an agent lane.
+- A change to a root file (such as `.env.example` or `Directory.Packages.props`) can't be listed under Allowed folders. Make it its own small **Human** ticket, done before the ticket that needs it.
+- Every port, setting name and value is decided in the spec or an ADR before tickets are written. An agent never has to choose one.
+- When a decision changes during a ticket, update that ticket's text too, so it says what was actually built.
+
 ## Run and test
 
 These commands are written here and nowhere else: other documents point to this section. Run them from the repository root. Each one is a plain `docker` or `dotnet` command, not a script, so it runs the same in PowerShell, in bash, in GitHub Actions and in the Cloud lane.
