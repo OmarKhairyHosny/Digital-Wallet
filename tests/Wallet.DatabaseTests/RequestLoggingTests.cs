@@ -71,7 +71,7 @@ public sealed class RequestLoggingTests(MigratedDatabase database) : IClassFixtu
 
         var correlationId = Assert.Single(response.Headers.GetValues(CorrelationIdHeader));
         Assert.False(string.IsNullOrWhiteSpace(correlationId));
-        var requestEntry = Assert.Single(log.Parsed(), entry => Category(entry) == RequestCategory);
+        var requestEntry = Assert.Single(await log.ParsedOnceRequestIsLoggedAsync(cancellationToken), IsRequestEntry);
         Assert.Equal(correlationId, TraceId(requestEntry));
     }
 
@@ -100,7 +100,7 @@ public sealed class RequestLoggingTests(MigratedDatabase database) : IClassFixtu
 
         using var response = await client.GetAsync("/v1/health", cancellationToken);
 
-        var requestEntry = Assert.Single(log.Parsed(), entry => Category(entry) == RequestCategory);
+        var requestEntry = Assert.Single(await log.ParsedOnceRequestIsLoggedAsync(cancellationToken), IsRequestEntry);
         var state = requestEntry.GetProperty("State");
         Assert.Equal("GET", state.GetProperty("Method").GetString());
         Assert.Equal("/v1/health", state.GetProperty("Route").GetString());
@@ -143,6 +143,8 @@ public sealed class RequestLoggingTests(MigratedDatabase database) : IClassFixtu
 
     private static string? Category(JsonElement entry) => entry.GetProperty("Category").GetString();
 
+    private static bool IsRequestEntry(JsonElement entry) => Category(entry) == RequestCategory;
+
     private static string? TraceId(JsonElement entry) =>
         entry.TryGetProperty("Scopes", out var scopes)
             ? scopes.EnumerateArray()
@@ -161,6 +163,30 @@ public sealed class RequestLoggingTests(MigratedDatabase database) : IClassFixtu
 
         public List<JsonElement> Parsed() =>
             [.. _entries.Select(entry => JsonDocument.Parse(entry).RootElement.Clone())];
+
+        /// <summary>
+        /// The parsed entries, once the request entry is among them or 10 seconds have passed.
+        /// RequestLogging writes that entry after the response is finished, so the client can
+        /// hold the response before the entry exists.
+        /// </summary>
+        public async Task<List<JsonElement>> ParsedOnceRequestIsLoggedAsync(CancellationToken cancellationToken)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!Parsed().Any(IsRequestEntry))
+            {
+                try
+                {
+                    await Task.Delay(10, timeout.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+
+            return Parsed();
+        }
     }
 
     /// <summary>Writes each entry with the given console formatter into <see cref="CapturedLog"/>.</summary>
