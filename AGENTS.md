@@ -2,6 +2,25 @@
 
 - **At the end of every ticket, list each file you created or changed, with one line on what it is for.**
 
+## Run and test
+
+These commands are written here and nowhere else: other documents point to this section. Run them from the repository root. Each one is a plain `docker` or `dotnet` command, not a script, so it runs the same in PowerShell, in bash, in GitHub Actions and in the Cloud lane.
+
+The apps and the tests read their settings from environment variables. `.env.example` lists every setting with its value. `docker compose` reads `.env` by itself; for the `dotnet` commands, set the variables in your shell first.
+
+| What | Command | Needs the database |
+| ---- | ------- | ------------------ |
+| Start the database (PostgreSQL 18) | `docker compose up -d` | It starts it |
+| Run the migrations | `dotnet run --project src/Wallet.Admin -- migrate` | Yes |
+| Run the wallet | `dotnet run --project src/Wallet.Api` | Yes |
+| Run the Funding Source simulator | `dotnet run --project src/FundingSource.Simulator` | No |
+| Run the unit tests | `dotnet test --project tests/Wallet.UnitTests/Wallet.UnitTests.csproj` | No |
+| Run the database tests | `dotnet test --project tests/Wallet.DatabaseTests/Wallet.DatabaseTests.csproj` | Yes |
+
+"Needs the database" means Docker must be running on a PC, with `docker compose up -d` done. In GitHub Actions and the Cloud lane there is no Docker: `scripts/gate-services.sh` starts PostgreSQL instead (ADR 0015).
+
+Ports: the wallet listens on **5098** (`WALLET_PORT`) and the Funding Source simulator on **5099** (`FUNDING_SOURCE_SIMULATOR_PORT`).
+
 ## Sensitive areas
 
 `Wallet.Money`, `Wallet.Accounts`, and `Wallet.Database` (migrations) are sensitive. A ticket that changes any of them runs in the Pair lane, built with the developer watching. The Box and Cloud lanes take such a ticket only alongside the Pair lane, never on their own. Why: `docs/adr/0016-projects-split-along-what-must-be-kept-apart.md`.
