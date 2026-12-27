@@ -10,7 +10,10 @@
     4 protected-files   no change to protected paths (fail for agent, warn for human)
     5 frozen-contracts  no modified/deleted/renamed frozen contract without -ChangeRequest
     6 secrets           no token-shaped strings or hard-coded passwords in added lines
-    7 build-and-tests   every command in testCommands (scripts/gate.config.json) exits 0
+    7 build-and-tests   every command in testCommands (scripts/gate.config.json) exits 0.
+                        Before the first command, a setup check: the variables the tests
+                        read are set, and the database answers. If not, the tests do not
+                        run and one plain line says what to fix.
   Writes artifacts/gate/<sha>/summary.json and prints a table.
   Exit codes: 0 pass, 1 fail, 2 bad usage.
   Runs under Windows PowerShell 5.1 and PowerShell 7. See scripts/README.md.
@@ -153,6 +156,16 @@ if ($config.PSObject.Properties['testCommands']) {
     $testCommands = @($config.testCommands | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
 }
 $testPaths = @($config.testPaths)
+# The setup check: what the tests need before they can run. See check 7.
+$requiredEnv = @()
+if ($config.PSObject.Properties['requiredEnv']) {
+    $requiredEnv = @($config.requiredEnv | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+}
+$postgres = $null
+if ($config.PSObject.Properties['services'] -and $config.services -and $config.services.PSObject.Properties['postgres']) {
+    $postgres = $config.services.postgres
+}
+$setupCheck = -not ($config.PSObject.Properties['setupCheck'] -and $config.setupCheck -eq $false)
 # The kit's own machinery is always protected, whatever the config says: a config written
 # by an older kit, or edited by hand, must not be able to open these to an agent.
 $kitProtected = @('.github/**', '.claude/**', 'scripts/gate*', 'scripts/hooks/**', 'scripts/install-hooks.ps1',
@@ -420,14 +433,135 @@ if ($c.result -eq 'pass') { $c.details += "$scanned added line(s) scanned" }
 $checks += $c
 
 # ---------------------------------------------------------------- 7 build-and-tests
+# The setup check runs first. Without it a missing variable or a stopped database shows
+# up as dozens of failing tests. It looks at two things, both from scripts/gate.config.json:
+#   - "requiredEnv" and "services.postgres.env": each variable is set in this terminal;
+#   - "services.postgres": something answers at the host and port in that variable.
+# It only opens a connection and closes it again. "setupCheck": false turns it off.
+
+# Host and port from a PostgreSQL connection string. The string itself is never shown.
+# Returns $null when it cannot tell.
+function Get-DbEndpoint([string]$Value) {
+    $dbHost = $null
+    $dbPort = $null
+    if ($Value -match '^\s*postgres(?:ql)?://') {
+        $m = [regex]::Match($Value, '^\s*postgres(?:ql)?://(?:[^@/?#]*@)?(?<hp>[^/?#]*)(?:/[^?#]*)?(?:\?(?<q>[^#]*))?')
+        $first = ($m.Groups['hp'].Value -split ',')[0]
+        $hp = [regex]::Match($first, '^(?:\[(?<h>[^\]]+)\]|(?<h>[^:]*))(?::(?<p>\d+))?$')
+        if ($hp.Success) { $dbHost = $hp.Groups['h'].Value; $dbPort = $hp.Groups['p'].Value }
+        foreach ($pair in ($m.Groups['q'].Value -split '&')) {
+            $kv = $pair -split '=', 2
+            if ($kv.Count -ne 2) { continue }
+            $v = [Uri]::UnescapeDataString($kv[1])
+            if ($kv[0] -eq 'host' -and $v) { $dbHost = ($v -split ',')[0] }
+            if ($kv[0] -eq 'port' -and $v) { $dbPort = ($v -split ',')[0] }
+        }
+    } else {
+        foreach ($pair in ($Value -split ';')) {
+            $kv = $pair -split '=', 2
+            if ($kv.Count -ne 2) { continue }
+            $k = $kv[0].Trim().ToLowerInvariant()
+            $v = $kv[1].Trim()
+            if (-not $v) { continue }
+            if (@('host', 'server') -contains $k) { $dbHost = ($v -split ',')[0].Trim() }
+            if ($k -eq 'port') { $dbPort = $v }
+        }
+        if ($dbHost -and -not $dbHost.StartsWith('/') -and $dbHost -match '^([^:]+):(\d+)$') {
+            $dbHost = $Matches[1]
+            if (-not $dbPort) { $dbPort = $Matches[2] }
+        }
+    }
+    if (-not $dbHost) { return $null }
+    if (-not $dbPort) { $dbPort = '5432' }
+    $n = 0
+    if (-not [int]::TryParse([string]$dbPort, [ref]$n) -or $n -lt 1 -or $n -gt 65535) { return $null }
+    return [pscustomobject]@{ host = $dbHost; port = $n }
+}
+
+# True when something accepts a connection at the address. Tries every address the name
+# has (IPv4 and IPv6), two seconds each.
+function Test-TcpOpen([string]$HostName, [int]$Port) {
+    $addresses = @()
+    $ip = $null
+    if ([Net.IPAddress]::TryParse($HostName, [ref]$ip)) { $addresses = @($ip) }
+    else { try { $addresses = @([Net.Dns]::GetHostAddresses($HostName)) } catch { $addresses = @() } }
+    foreach ($a in $addresses) {
+        $socket = $null
+        try {
+            $socket = New-Object System.Net.Sockets.Socket($a.AddressFamily, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+            $pending = $socket.BeginConnect($a, $Port, $null, $null)
+            if ($pending.AsyncWaitHandle.WaitOne(2000) -and $socket.Connected) { return $true }
+        } catch { } finally { if ($socket) { $socket.Close() } }
+    }
+    return $false
+}
+
+# Is the Docker engine up? Looks for its pipe (Windows) or socket file, and runs nothing.
+function Test-DockerUp {
+    if ($env:OS -eq 'Windows_NT') {
+        try {
+            if (@([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match '(?i)\\(docker_engine|dockerDesktopLinuxEngine)$' }).Count -gt 0) { return $true }
+            return $false
+        } catch { }
+        foreach ($pipe in @('docker_engine', 'dockerDesktopLinuxEngine')) {
+            try { if ([IO.File]::Exists("\\.\pipe\$pipe")) { return $true } } catch { }
+        }
+        return $false
+    }
+    if ($env:DOCKER_HOST) { return $true }
+    foreach ($sock in @('/var/run/docker.sock', (Join-Path $HOME '.docker/run/docker.sock'))) {
+        if (Test-Path -LiteralPath $sock) { return $true }
+    }
+    return $false
+}
+
+# The plain lines that say what is missing. Empty when the tests can start.
+function Get-SetupProblems {
+    $problems = @()
+    $names = @($requiredEnv)
+    $dbEnv = $null
+    if ($postgres -and $postgres.PSObject.Properties['env']) { $dbEnv = ([string]$postgres.env).Trim() }
+    if ($dbEnv -and $names -notcontains $dbEnv) { $names += $dbEnv }
+    $missing = @($names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+    if ($missing.Count -eq 1) {
+        $problems += "$($missing[0]) is not set in this terminal (the tests read it): set it, then run the gate again"
+    } elseif ($missing.Count -gt 1) {
+        $problems += "$($missing -join ', ') are not set in this terminal (the tests read them): set them, then run the gate again"
+    }
+    if (-not $dbEnv -or $missing -contains $dbEnv) { return , $problems }
+
+    $endpoint = Get-DbEndpoint ([Environment]::GetEnvironmentVariable($dbEnv))
+    # A socket folder (the form GitHub machines use) is not checked: scripts/gate-services.sh
+    # started that database in the step before and stops the job itself when it cannot.
+    if (-not $endpoint -or $endpoint.host.StartsWith('/')) { return , $problems }
+    if (Test-TcpOpen $endpoint.host $endpoint.port) { return , $problems }
+
+    $where = "$($endpoint.host):$($endpoint.port)"
+    $compose = @('compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml') | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($compose -and -not (Test-DockerUp)) {
+        $problems += "Docker is not running (the database at $where does not answer): start Docker Desktop, then run: docker compose up -d"
+    } elseif ($compose) {
+        $problems += "The database at $where does not answer (Docker is running, the database is not): run: docker compose up -d"
+    } else {
+        $problems += "The database at $where does not answer (address from $dbEnv): start it, then run the gate again"
+    }
+    return , $problems
+}
+
 $c = New-Check 'build-and-tests'
 $testsRun = $false
+$setupProblems = @()
+if (-not $SkipTests -and $testCommands.Count -gt 0 -and $setupCheck) { $setupProblems = Get-SetupProblems }
 if ($SkipTests) {
     $c.result = 'skipped'
     $c.details += 'skipped with -SkipTests'
 } elseif ($testCommands.Count -eq 0) {
     $c.result = 'fail'
     $c.details += 'no test commands configured: add them to "testCommands" in scripts/gate.config.json'
+} elseif ($setupProblems.Count -gt 0) {
+    $c.result = 'fail'
+    foreach ($p in $setupProblems) { $c.details += "setup: $p" }
+    $c.details += "tests not run ($($testCommands.Count) command(s)): fix the setup first"
 } else {
     $allOk = $true
     $n = 0
@@ -461,6 +595,7 @@ $endedAt = (Get-Date).ToUniversalTime()
 $short = $head.Substring(0, 7)
 if ($SkipTests) { $testsText = 'tests: skipped' }
 elseif ($testsRun) { $testsText = "tests: $($testCommands.Count) command(s)" }
+elseif ($setupProblems.Count -gt 0) { $testsText = 'tests: not run (setup)' }
 else { $testsText = 'tests: failed' }
 $summaryRel = "artifacts/gate/$head/summary.json"
 $gateLine = "gate: $($verdict.ToUpperInvariant()) | $short | actor=$Actor | $testsText | $summaryRel"
@@ -477,6 +612,7 @@ $summary = [ordered]@{
     treeClean         = $treeClean
     testsRun          = $testsRun
     testCommands      = @($testCommands)
+    setupProblems     = @($setupProblems)
     allowedPaths      = @($allowed)
     changeRequest     = $ChangeRequest
     startedAt         = $startedAt.ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -501,6 +637,7 @@ foreach ($ch in $checks) {
     }
 }
 foreach ($w in $warnings) { Write-Host "warning: $w" }
+foreach ($p in $setupProblems) { Write-Host ''; Write-Host "STOPPED BEFORE THE TESTS: $p" }
 Write-Host ''
 Write-Host $gateLine
 

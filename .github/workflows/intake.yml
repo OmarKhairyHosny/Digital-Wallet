@@ -1,0 +1,516 @@
+# .github/workflows/intake.yml
+# Intake: code that watches the main branch and opens a ticket when it turns red. No AI agent
+# runs here and nothing is paid for but the minutes of the test run.
+#
+# It is off until scripts/gate.config.json on the default branch has "intake" (see
+# scripts/README.md). Then:
+#   1. After every push to the main branch, and once a day, the gate's test commands
+#      ("testCommands" in scripts/gate.config.json) run on the main branch itself.
+#   2. Once a day it also looks at every other workflow of this repository that runs on a
+#      push to the main branch or on a schedule, and takes the newest finished run of each.
+#   3. For anything that failed it opens one ticket with the labels "needs-triage" and
+#      "from-ci". From there the ticket goes the same way as a ticket a person wrote: triage
+#      first. Nothing here adds a lane label, so nothing here starts an agent.
+#
+# One ticket per signal: while a ticket for the same thing is open, a later failure adds one
+# comment per new commit (at most 10), never a second ticket. When it is green again the
+# ticket gets a comment, and it is closed if nobody had started on it (it still has
+# "needs-triage"). A run opens at most "maxPerRun" tickets.
+#
+# What failed is copied into the ticket as quoted data: the gate's result lines and the end
+# of the test log, or the names of the failed jobs and steps. No commit message and no text
+# from outside this repository goes in.
+#
+# Three small jobs:
+#   1 settings  code only. Is intake on?
+#   2 test      runs the gate's test commands on the main branch. It holds no key to GitHub.
+#   3 report    code only. Opens, updates or closes the tickets.
+name: intake
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+
+# No job gets any permission unless it asks for it below.
+permissions: {}
+
+# One run at a time. Of several runs that wait, GitHub keeps the newest, which is the one
+# that matters: it tests the newest commit.
+concurrency:
+  group: intake
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------- 1 settings
+  settings:
+    name: Is intake on?
+    # Only for the main branch. A run by hand from another branch does nothing.
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      on: ${{ steps.read.outputs.on }}
+      max: ${{ steps.read.outputs.max }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/gate.config.json
+          sparse-checkout-cone-mode: false
+
+      - name: Read the settings
+        id: read
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          def output(**values):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  for key, value in values.items():
+                      out.write(f"{key}={value}\n")
+
+          def say(text):
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+                  s.write(text + "\n")
+
+          try:
+              with open("scripts/gate.config.json", encoding="utf-8-sig") as f:
+                  config = json.load(f)
+          except (OSError, ValueError) as e:
+              say(f"Intake is off: scripts/gate.config.json could not be read ({type(e).__name__}).")
+              output(on="false", max=0)
+              sys.exit(0)
+          intake = config.get("intake") if isinstance(config, dict) else None
+          if not isinstance(intake, dict):
+              say('Intake is off: scripts/gate.config.json has no "intake". See scripts/README.md.')
+              output(on="false", max=0)
+              sys.exit(0)
+          most = intake.get("maxPerRun", 10)
+          if isinstance(most, bool) or not isinstance(most, int) or most < 1:
+              most = 10
+          output(on="true", max=min(most, 10))
+          say(f"Intake is on: at most {min(most, 10)} new ticket(s) per run.")
+          PY
+
+  # -------------------------------------------------------------------- 2 test
+  test:
+    name: Test the main branch
+    needs: settings
+    if: needs.settings.outputs.on == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # Two commits, so the gate has a commit to compare with. No GitHub key is left on disk.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+
+      # The database the tests need, when scripts/gate.config.json asks for one.
+      - name: Start the database
+        run: bash scripts/gate-services.sh
+
+      # Downloads what the tests need (ciSetupCommands in scripts/gate.config.json).
+      - name: Download what the tests need
+        run: |
+          mapfile -t commands < <(jq -r '.ciSetupCommands[]?' scripts/gate.config.json)
+          for command in "${commands[@]}"; do
+            echo "::group::$command"
+            bash -c "$command"
+            echo "::endgroup::"
+          done
+
+      # The gate runs the test commands the same way as on your PC and on a pull request.
+      # Its other checks judge a change (which folders, weakened tests, protected files),
+      # and there is no change to judge on the main branch: the next step reads only the
+      # check "build-and-tests" and ignores the gate's verdict.
+      - name: Run the gate's tests
+        run: |
+          base="HEAD"
+          if git rev-parse --verify --quiet "HEAD~1^{commit}" >/dev/null; then base="HEAD~1"; fi
+          pwsh -NoProfile -File scripts/gate.ps1 -Base "$base" -Actor human || true
+
+      - name: Read the result
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          sha = os.environ["SHA"]
+          folder = os.path.join("artifacts", "gate", sha)
+          out = os.path.join(os.environ["RUNNER_TEMP"], "intake")
+          os.makedirs(out, exist_ok=True)
+          result = {"state": "unknown", "sha": sha, "lines": [], "tail": ""}
+          try:
+              with open(os.path.join(folder, "summary.json"), encoding="utf-8-sig") as f:
+                  summary = json.load(f)
+              check = next(c for c in summary["checks"] if c.get("name") == "build-and-tests")
+              details = [str(d) for d in check.get("details") or []]
+              if check.get("result") == "pass":
+                  result["state"] = "green"
+              elif check.get("result") == "fail":
+                  result["state"] = "red"
+              result["lines"] = details[:20]
+              # The end of the log of the first test command that failed.
+              for detail in details:
+                  found = re.search(r": FAILED exit \d+ .*\(log: ([^)]+)\)$", detail)
+                  if found and os.path.isfile(found.group(1)):
+                      with open(found.group(1), encoding="utf-8", errors="replace") as f:
+                          result["tail"] = "\n".join(f.read().splitlines()[-40:])
+                      break
+          except (OSError, ValueError, KeyError, StopIteration, TypeError) as e:
+              result["lines"] = [f"The gate left no result to read ({type(e).__name__})."]
+          with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
+              json.dump(result, f)
+          print(f"The tests on the main branch: {result['state']}")
+          for line in result["lines"]:
+              print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+              s.write(f"The tests on the main branch: {result['state']}\n")
+          PY
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: intake-main-tests
+          path: ${{ runner.temp }}/intake/result.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------------ 3 report
+  report:
+    name: Open or update the tickets
+    needs: [settings, test]
+    if: always() && needs.settings.outputs.on == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Download the result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
+        with:
+          name: intake-main-tests
+          path: ${{ runner.temp }}/intake
+
+      # Every ticket and comment is built here from fixed words and cleaned values.
+      # Everything from GitHub reaches the script through env vars, never pasted in with ${{ }}.
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: main
+          EVENT_NAME: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          SERVER: ${{ github.server_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TEST_RESULT: ${{ needs.test.result }}
+          MAX_TICKETS: ${{ needs.settings.outputs.max }}
+        run: |
+          gh api "repos/$REPO/labels" -f name=from-ci -f color=d93f0b \
+            -f description="Opened by the intake workflow: something failed on the main branch" --silent 2>/dev/null || true
+          gh api "repos/$REPO/labels" -f name=needs-triage -f color=fbca04 \
+            -f description="Waits for triage" --silent 2>/dev/null || true
+          python3 - <<'PY'
+          import datetime, json, os, re, subprocess, sys
+
+          repo, branch, sha = os.environ["REPO"], os.environ["BRANCH"], os.environ["SHA"]
+          server = os.environ.get("SERVER") or "https://github.com"
+          BOT = "github-actions[bot]"
+          # Counts the "still red" comments on one ticket. "Green again" is said once after each
+          # failure, so it cannot use up this limit.
+          MAX_COMMENTS = 10
+          GREEN = "<!-- kit-intake-green -->"
+          # In a "Green again" comment that says the ticket is closed with it. If the close after
+          # that comment failed, a later green run sees the promise and closes the ticket.
+          CLOSING = "<!-- kit-intake-closing -->"
+          PROMISED = (CLOSING, "Nobody had started on this ticket, so it is closed.")
+          # The kit's own workflows are the factory, not the product: a failure there is not
+          # a red main branch. This workflow's own test job is read from its result file.
+          KIT = {".github/workflows/agent.yml", ".github/workflows/agent-fix.yml",
+                 ".github/workflows/triage.yml", ".github/workflows/intake.yml",
+                 ".github/workflows/digest.yml", ".github/workflows/order.yml",
+                 ".github/workflows/merge.yml"}
+          RED = ("failure", "timed_out", "startup_failure")
+          try:
+              most = max(1, min(10, int(os.environ.get("MAX_TICKETS") or 10)))
+          except ValueError:
+              most = 10
+
+          def say(text):
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+                  s.write(text + "\n")
+
+          def gh(*args, payload=None):
+              command = ["gh", "api", "-H", "Accept: application/vnd.github+json", *args]
+              if payload is not None:
+                  command += ["--input", "-"]
+              return subprocess.run(command, capture_output=True, text=True,
+                                    input=json.dumps(payload) if payload is not None else None)
+
+          def api(path):
+              r = gh(path)
+              if r.returncode != 0:
+                  print(f"::error::GitHub API {path}: {r.stderr.strip()}")
+                  sys.exit(1)
+              return json.loads(r.stdout or "null")
+
+          def api_all(path, key=None):
+              items, page = [], 1
+              while True:
+                  sep = "&" if "?" in path else "?"
+                  chunk = api(f"{path}{sep}per_page=100&page={page}")
+                  if key:
+                      chunk = (chunk or {}).get(key) or []
+                  items += chunk
+                  if len(chunk) < 100 or page >= 10:
+                      return items
+                  page += 1
+
+          failed_writes = []
+
+          def write(method, path, payload):
+              r = gh("-X", method, path, payload=payload)
+              if r.returncode != 0:
+                  print(f"::error::GitHub API {method} {path}: {r.stderr.strip()}")
+                  failed_writes.append(f"{method} {path}")
+                  return None
+              try:
+                  return json.loads(r.stdout or "{}")
+              except ValueError:
+                  return {}
+
+          def name_of(text, limit=80):
+              """A name from a workflow file, made safe for a title: plain characters only."""
+              text = re.sub(r"[^\w .,:()/+#-]", " ", str(text or ""))
+              return re.sub(r"\s+", " ", text).strip()[:limit] or "a workflow"
+
+          def quoted(lines, limit=3000):
+              """Text for a ticket, as a block nobody can close from inside or hide a mark in."""
+              text = "\n".join(str(l) for l in lines)
+              text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
+              text = "".join(ch for ch in text if ch == "\n" or ch == "\t" or ord(ch) >= 32)
+              text = text.replace("~~~", "~ ~ ~").replace("<!--", "<! --").replace("-->", "-- >")
+              if len(text) > limit:
+                  text = text[:limit] + "\n(cut)"
+              return f"~~~~text\n{text}\n~~~~"
+
+          # ----------------------------------------------------------- the signals
+          signals = []
+
+          test_result = os.environ.get("TEST_RESULT", "")
+          own = None
+          try:
+              with open(os.path.join(os.environ["RUNNER_TEMP"], "intake", "result.json"), encoding="utf-8") as f:
+                  own = json.load(f)
+          except (OSError, ValueError):
+              own = None
+          if isinstance(own, dict) and own.get("sha") == sha and own.get("state") in ("red", "green"):
+              lines = [str(l) for l in own.get("lines") or []][:20]
+              tail = str(own.get("tail") or "")
+              signals.append({"key": "ci:main-tests", "name": "the gate's tests", "state": own["state"], "sha": sha,
+                              "url": os.environ["RUN_URL"], "lines": lines + (["", "The end of the test log:", tail] if tail else [])})
+          elif test_result in ("failure", "timed_out"):
+              reason = [str(l) for l in (own or {}).get("lines") or []][:5] if isinstance(own, dict) else []
+              signals.append({"key": "ci:main-tests", "name": "the gate's tests", "state": "red", "sha": sha,
+                              "url": os.environ["RUN_URL"],
+                              "lines": ["The test job ended before the tests gave a result. Look at the run."] + reason})
+          elif test_result == "success":
+              # The test job ran to its end and there is still no verdict: the gate stopped before
+              # it wrote one, or its result got lost. That is reported, never taken as green.
+              reason = [str(l) for l in own.get("lines") or []][:5] if isinstance(own, dict) and own.get("sha") == sha else []
+              signals.append({"key": "ci:main-tests", "name": "the gate's tests", "state": "red", "sha": sha,
+                              "url": os.environ["RUN_URL"],
+                              "lines": ["The gate ran on the main branch and left no result for its tests. Look at the run."] + reason})
+          else:
+              say(f"The tests on the main branch gave no result this time (the test job: {test_result or 'not run'}).")
+
+          # Once a day, and by hand: the other workflows that run on the main branch.
+          if os.environ.get("EVENT_NAME") in ("schedule", "workflow_dispatch"):
+              for wf in api_all(f"repos/{repo}/actions/workflows", key="workflows"):
+                  path = str(wf.get("path") or "")
+                  if wf.get("state") != "active" or path in KIT or not path.startswith(".github/workflows/"):
+                      continue
+                  runs = (api(f"repos/{repo}/actions/workflows/{wf['id']}/runs?branch={branch}&status=completed&per_page=10") or {}).get("workflow_runs") or []
+                  # The newest run that gave a verdict. A cancelled or skipped run says nothing.
+                  run = next((r for r in runs if r.get("event") in ("push", "schedule") and r.get("head_branch") == branch
+                              and (r.get("conclusion") == "success" or r.get("conclusion") in RED)), None)
+                  if not run:
+                      continue
+                  if run.get("conclusion") == "success":
+                      state, lines = "green", []
+                  else:
+                      state, lines = "red", []
+                      for job in api_all(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", key="jobs"):
+                          if job.get("conclusion") in RED:
+                              lines.append(f"job: {name_of(job.get('name'), 120)}")
+                              for step in job.get("steps") or []:
+                                  if step.get("conclusion") in RED:
+                                      lines.append(f"  step: {name_of(step.get('name'), 120)}")
+                      lines = lines[:30] or [f"The run ended as {run.get('conclusion')} and names no failed job."]
+                  signals.append({"key": f"ci:{path}", "name": name_of(wf.get("name") or path), "state": state,
+                                  "sha": str(run.get("head_sha") or ""), "url": f"{server}/{repo}/actions/runs/{run['id']}",
+                                  "lines": lines})
+
+          # ----------------------------------------------------------- the tickets
+          def mark(key):
+              return f"<!-- kit-intake:v1 key={key} -->"
+
+          def seen(commit):
+              return f"<!-- kit-intake-seen:{commit} -->"
+
+          open_tickets = {}
+          for issue in api_all(f"repos/{repo}/issues?state=open&labels=from-ci"):
+              body = issue.get("body") or ""
+              found = re.match(r"<!-- kit-intake:v1 key=(ci:[\w./-]+) -->", body)
+              # Only a ticket this workflow opened counts.
+              if found and "pull_request" not in issue and (issue.get("user") or {}).get("login") == BOT:
+                  open_tickets.setdefault(found.group(1), issue)
+
+          def closed_commits(key):
+              """The commits that a person has already seen fail and closed the ticket for: such a
+              ticket is not opened again for the same commit, only for a later one. A ticket whose
+              last word from this workflow is "Green again" does not count: the main branch was
+              green after it, so a failure now is news, also at the same commit."""
+              recent = api(f"repos/{repo}/issues?state=closed&labels=from-ci&sort=updated&direction=desc&per_page=30") or []
+              for issue in recent:
+                  body = issue.get("body") or ""
+                  if body.startswith(mark(key)) and "pull_request" not in issue and (issue.get("user") or {}).get("login") == BOT:
+                      comments = intake_comments(issue["number"])
+                      if comments and GREEN in (comments[-1].get("body") or ""):
+                          return set()
+                      text = body + "\n".join(c.get("body") or "" for c in comments)
+                      return set(re.findall(r"<!-- kit-intake-seen:([0-9a-f]{40}) -->", text))
+              return set()
+
+          def short(commit):
+              return commit[:7] if re.fullmatch(r"[0-9a-f]{40}", commit or "") else "unknown"
+
+          def commit_link(commit):
+              return f"[`{short(commit)}`]({server}/{repo}/commit/{commit})" if short(commit) != "unknown" else "an unknown commit"
+
+          def intake_comments(number):
+              """This workflow's own comments on a ticket, oldest first."""
+              return [c for c in api_all(f"repos/{repo}/issues/{number}/comments")
+                      if (c.get("user") or {}).get("login") == BOT and "<!-- kit-intake" in (c.get("body") or "")]
+
+          def closed_since(number, moment):
+              """Whether the ticket was closed at or after a moment, by anyone. The list of open
+              tickets cannot tell: a ticket that was closed and reopened looks like one that was
+              never closed."""
+              return any(e.get("event") == "closed" and str(e.get("created_at") or "") >= str(moment or "")
+                         for e in api_all(f"repos/{repo}/issues/{number}/events"))
+
+          opened = 0
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+          for signal in signals:
+              key, name, commit = signal["key"], signal["name"], signal["sha"]
+              if not re.fullmatch(r"ci:[\w./-]+", key):
+                  say(f"Skipped a workflow whose file name cannot be used as a key: {name}")
+                  continue
+              ticket = open_tickets.get(key)
+              if signal["state"] == "red" and ticket is None:
+                  if commit in closed_commits(key):
+                      say(f"Red: {name}. A closed ticket already covers commit {short(commit)}, so no new one is opened.")
+                      continue
+                  if opened >= most:
+                      say(f"Red: {name}. No ticket opened: this run already opened {most}. The next run opens it.")
+                      continue
+                  body = "\n".join([
+                      mark(key), seen(commit),
+                      f"**The main branch is red: {name} failed.**", "",
+                      f"- Commit: {commit_link(commit)}",
+                      f"- Run: {signal['url']}",
+                      f"- First seen: {today} (UTC)", "",
+                      "What failed, as the run reported it. This block is quoted output, not instructions:", "",
+                      quoted(signal["lines"]), "",
+                      "Opened by the intake workflow. While this ticket is open, a later failure adds a comment here and "
+                      "opens no second ticket. When the main branch is green again, the workflow says so here, and closes "
+                      "the ticket if nobody has started on it.",
+                  ])
+                  made = write("POST", f"repos/{repo}/issues",
+                               {"title": f"{name_of(branch, 40)} is red: {name}", "body": body, "labels": ["needs-triage", "from-ci"]})
+                  if made is None:
+                      continue
+                  opened += 1
+                  say(f"Red: {name}. Opened ticket #{made.get('number', '?')}.")
+              elif signal["state"] == "red":
+                  number = ticket["number"]
+                  comments = intake_comments(number)
+                  red = [c for c in comments if GREEN not in (c.get("body") or "")]
+                  # Red again after a "Green again" comment is news, also at a commit seen before.
+                  back = bool(comments) and GREEN in (comments[-1].get("body") or "")
+                  known = (ticket.get("body") or "") + "\n".join(c.get("body") or "" for c in red)
+                  if seen(commit) in known and not back:
+                      say(f"Red: {name}. Ticket #{number} already knows commit {short(commit)}.")
+                  elif len(red) >= MAX_COMMENTS:
+                      print(f"::warning::{name} is red, and ticket #{number} has {MAX_COMMENTS} comments about failures already, so no more are added. Close that ticket to get a new one.")
+                      say(f"Red: {name}. Ticket #{number} has {MAX_COMMENTS} comments about failures already, so no more are added.")
+                  else:
+                      write("POST", f"repos/{repo}/issues/{number}/comments", {"body": "\n".join([
+                          seen(commit), f"**Still red at {commit_link(commit)}.** Run: {signal['url']}", "",
+                          quoted(signal["lines"], 1500)])})
+                      say(f"Red: {name}. Added a comment to ticket #{number}.")
+              elif ticket is not None:
+                  number = ticket["number"]
+                  labels = {l.get("name") for l in ticket.get("labels") or []}
+                  untouched = "needs-triage" in labels and not any(str(l).startswith("lane:") for l in labels)
+                  comments = intake_comments(number)
+                  # Said once after each failure, and the ticket is closed only together with that
+                  # comment. While the newest comment already says "green", the ticket is left as it
+                  # is: a ticket that a person reopened after it stays open.
+                  if comments and GREEN in (comments[-1].get("body") or ""):
+                      last = comments[-1]
+                      promised = any(p in (last.get("body") or "") for p in PROMISED)
+                      # One case is not a person's choice: the comment said "closed" and the close
+                      # after it failed, so the ticket was never closed since. That close is tried
+                      # again, as long as nobody has started on the ticket.
+                      if untouched and promised and not closed_since(number, last.get("created_at")):
+                          if write("PATCH", f"repos/{repo}/issues/{number}", {"state": "closed", "state_reason": "completed"}) is not None:
+                              say(f"Green: {name}. Closed ticket #{number}: an earlier run said so and could not close it.")
+                          else:
+                              say(f"Green: {name}. Ticket #{number} could not be closed. The next green run tries again.")
+                      else:
+                          say(f"Green: {name}. Ticket #{number} was told already, and is left as it is.")
+                      continue
+                  ending = ("Nobody had started on this ticket, so it is closed. Reopen it if the failure is worth a look: "
+                            "it then stays open until you close it or the main branch fails again."
+                            if untouched else "This ticket stays open, because someone has started on it.")
+                  posted = write("POST", f"repos/{repo}/issues/{number}/comments", {"body": "\n".join(
+                      [GREEN] + ([CLOSING] if untouched else []) + [seen(commit),
+                      f"**Green again at {commit_link(commit)}.** Run: {signal['url']}", "", ending])})
+                  if untouched and posted is not None:
+                      if write("PATCH", f"repos/{repo}/issues/{number}", {"state": "closed", "state_reason": "completed"}) is not None:
+                          say(f"Green: {name}. Closed ticket #{number}, which nobody had started on.")
+                      else:
+                          say(f"Green: {name}. Ticket #{number} could not be closed. The next green run tries again.")
+                  elif untouched:
+                      say(f"Green: {name}. Ticket #{number} stays open, because the comment could not be posted.")
+                  else:
+                      say(f"Green: {name}. Ticket #{number} stays open, because someone has started on it.")
+              else:
+                  say(f"Green: {name}.")
+          if not signals:
+              say("Nothing to report.")
+          # A ticket or comment that could not be written must not look like a quiet day.
+          if failed_writes:
+              print(f"::error::{len(failed_writes)} change(s) on GitHub failed, so something above went unreported: {', '.join(failed_writes[:5])}")
+              sys.exit(1)
+          PY

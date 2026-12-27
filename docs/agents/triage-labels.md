@@ -24,7 +24,15 @@ Edit the right-hand column to match whatever vocabulary you actually use.
 | `lane:box` | Runs unattended in a local Docker sandbox. |
 | `lane:cloud` | Runs unattended in the cloud. |
 | `security` | A security issue. Pair lane only. |
-| `needs-human` | On a Cloud draft PR: the fix loop stopped and a person takes over. |
+| `needs-human` | On a draft PR of an agent lane: the fix loop stopped and a person takes over. |
+| `triage:approved` | The owner approves the triage proposal on this ticket. Only the owner's label counts. |
+| `from-ci` | The intake workflow opened this ticket because something failed on the main branch. It says where the ticket came from, and it stays on the ticket. |
+
+When triage proposals are on (`triage` in `scripts/gate.config.json`), an agent
+proposes the triage of each ticket with `needs-triage` in a comment. The owner
+approves it with `triage:approved`, and the workflow then sets the type and the
+outcome. It never adds a lane label. The agent's instructions are in
+`docs/agents/triage-prompt.md`.
 
 Lane labels say where a ticket runs. Only the owner adds them. The Cloud lane
 starts only when the owner adds `lane:cloud` to a ticket that already has

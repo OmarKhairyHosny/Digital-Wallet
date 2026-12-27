@@ -64,10 +64,12 @@ function Edit-File([string]$Path, [string]$Pattern, [string]$Replacement) {
     [IO.File]::WriteAllText($full, $re.Replace($text, $Replacement, 1), $Utf8NoBom)
 }
 
-function Set-Config([string[]]$TestCommands) {
+# -Extra: more settings, as JSON lines that each end with a comma.
+function Set-Config([string[]]$TestCommands, [string]$Extra) {
     $quoted = @($TestCommands | ForEach-Object { '    "' + $_.Replace('\', '\\').Replace('"', '\"') + '"' }) -join ",`n"
     Set-File 'scripts/gate.config.json' @"
 {
+$Extra
   "base": "main",
   "testCommands": [
 $quoted
@@ -165,6 +167,19 @@ def test_adds():
     $harmless = { Add-Line 'src/app/app.txt' 'selftest: harmless line' }
     $outside = { Add-Line 'src/other/other.txt' 'selftest: outside' }
 
+    # For the setup check (cases 16 to 19): a variable nobody sets, a port where nothing
+    # listens, and a port where this script listens, standing in for a database.
+    $missingName = 'GATE_SELFTEST_NOT_SET_' + [Guid]::NewGuid().ToString('N').Substring(0, 8).ToUpperInvariant()
+    $probe = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $probe.Start()
+    $closedPort = $probe.LocalEndpoint.Port
+    $probe.Stop()
+    $listener = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $openPort = $listener.LocalEndpoint.Port
+    $dbBlock = '  "services": { "postgres": { "version": "18", "env": "GATE_SELFTEST_DB" } },'
+    $restoreSetup = { Invoke-Git checkout -q -- scripts/gate.config.json | Out-Null; $env:GATE_SELFTEST_DB = $null; Remove-Item -LiteralPath (Join-Path $top 'compose.yaml') -ErrorAction SilentlyContinue }
+
     $cases = @(
         @{ n = 1; name = 'harmless change in an allowed folder, tests run'; plant = $harmless
            runs = @(@{ args = @('-AllowedPaths', 'src/app/'); code = 0; fails = @(); warns = @(); testsRun = $true }) },
@@ -201,7 +216,27 @@ def test_adds():
         @{ n = 14; name = 'no test command in the settings'; plant = $harmless
            runs = @(@{ before = { Set-Config @() }; restore = 'scripts/gate.config.json'; args = @('-AllowedPaths', 'src/app/'); code = 1; fails = @('build-and-tests'); warns = @() }) },
         @{ n = 15; name = 'a kit script the settings do not name (always protected)'; plant = { Set-File 'scripts/ship.ps1' "# selftest`n" }
-           runs = @(@{ args = @('-AllowedPaths', 'scripts/', '-SkipTests'); code = 1; fails = @('protected-files'); warns = @() }) }
+           runs = @(@{ args = @('-AllowedPaths', 'scripts/', '-SkipTests'); code = 1; fails = @('protected-files'); warns = @() }) },
+        @{ n = 16; name = 'a variable the tests read is not set'; plant = $harmless
+           runs = @(@{ before = { Set-Config @($passingCommand) ('  "requiredEnv": [ "' + $missingName + '" ],') }; after = $restoreSetup
+                       args = @('-AllowedPaths', 'src/app/'); code = 1; fails = @('build-and-tests'); warns = @(); setup = 'is not set in this terminal' }) },
+        @{ n = 17; name = 'the database does not answer'; plant = $harmless
+           runs = @(
+               @{ label = 'no compose file'; before = { Set-Config @($passingCommand) $dbBlock; $env:GATE_SELFTEST_DB = "Host=127.0.0.1;Port=$closedPort;Username=app;Database=app" }; after = $restoreSetup
+                  args = @('-AllowedPaths', 'src/app/'); code = 1; fails = @('build-and-tests'); warns = @(); setup = "127\.0\.0\.1:$closedPort does not answer" },
+               @{ label = 'with a compose file'; before = { Set-Config @($passingCommand) $dbBlock; $env:GATE_SELFTEST_DB = "postgresql://app@127.0.0.1:$closedPort/app"; Set-File 'compose.yaml' "services: {}`n" }; after = $restoreSetup
+                  args = @('-AllowedPaths', 'src/app/'); code = 1; fails = @('build-and-tests'); warns = @(); setup = 'docker compose up -d' }) },
+        @{ n = 18; name = 'the database variable is not set'; plant = $harmless
+           runs = @(@{ before = { Set-Config @($passingCommand) $dbBlock; $env:GATE_SELFTEST_DB = $null }; after = $restoreSetup
+                       args = @('-AllowedPaths', 'src/app/'); code = 1; fails = @('build-and-tests'); warns = @(); setup = 'GATE_SELFTEST_DB is not set in this terminal' }) },
+        @{ n = 19; name = 'the database answers, tests run'; plant = $harmless
+           runs = @(
+               @{ label = 'key=value form'; before = { Set-Config @($passingCommand) $dbBlock; $env:GATE_SELFTEST_DB = "Host=127.0.0.1;Port=$openPort;Username=app;Database=app" }; after = $restoreSetup
+                  args = @('-AllowedPaths', 'src/app/'); code = 0; fails = @(); warns = @(); testsRun = $true },
+               @{ label = 'url form'; before = { Set-Config @($passingCommand) $dbBlock; $env:GATE_SELFTEST_DB = "postgresql://app@localhost:$openPort/app" }; after = $restoreSetup
+                  args = @('-AllowedPaths', 'src/app/'); code = 0; fails = @(); warns = @(); testsRun = $true },
+               @{ label = 'setupCheck off'; before = { Set-Config @($passingCommand) ($dbBlock + "`n" + '  "setupCheck": false,'); $env:GATE_SELFTEST_DB = $null }; after = $restoreSetup
+                  args = @('-AllowedPaths', 'src/app/'); code = 0; fails = @(); warns = @(); testsRun = $true }) }
     )
 
     foreach ($case in $cases) {
@@ -231,6 +266,12 @@ def test_adds():
                 if ($run.applied -and @($r.summary.exceptionsApplied).Count -ne $run.applied) { $problems += 'exception not applied' }
                 if ($run.expiredWarning -and -not (@($r.summary.warnings) -match 'expired')) { $problems += 'no warning about the expired exception' }
                 if ($run.testsRun -and $r.summary -and $r.summary.testsRun -ne $true) { $problems += 'the test command did not run' }
+                if ($run.setup) {
+                    $lines = @()
+                    if ($r.summary) { $lines = @($r.summary.setupProblems) }
+                    if (-not ($lines -match $run.setup)) { $problems += "no setup line matching '$($run.setup)'" }
+                    if ($r.summary -and $r.summary.testsRun -ne $false) { $problems += 'the tests ran although the setup check failed' }
+                }
                 $verdict = 'n/a'
                 if ($r.summary) { $verdict = $r.summary.verdict.ToUpperInvariant() }
                 $detail = "gate $verdict exit $($r.code)"
@@ -243,6 +284,7 @@ def test_adds():
                 if ($problems.Count) { $row += "  <- $($problems -join '; ') (log: $logFile)" }
                 Write-Host $row
                 if ($run.restore) { Invoke-Git checkout -q -- $run.restore | Out-Null }
+                if ($run.after) { & $run.after }
             }
         } catch {
             $surprises++
@@ -260,6 +302,8 @@ def test_adds():
     $surprises++
     Write-Host "selftest: could not set up the throwaway repository: $($_.Exception.Message)"
 } finally {
+    if ($listener) { try { $listener.Stop() } catch { } }
+    $env:GATE_SELFTEST_DB = $null
     Set-Location -LiteralPath $startDir
     if ($surprises -eq 0 -and -not $Keep) {
         Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue
