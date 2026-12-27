@@ -18,14 +18,13 @@ v1 is not deployed anywhere. It runs only in those three places, so there is no 
 - **Everything in Docker Compose.** Not chosen: every code change means rebuilding an image, and inside an agent's box it needs containers started from within a container.
 - **.NET Aspire as the orchestrator.** Not chosen: the best day-to-day experience on a PC, but one more framework to learn and keep working, and inside the box it would try to start the database container itself.
 
-## Open point: the Box lane and the database
+## The Box lane and the database
 
-This is not decided. The Box lane is not installed in this repository yet, and today it gives the agent no database. When the kit is installed, we will choose between:
+Decided on 27 December 2026, when the Box lane was set up for this repository: the box runs the format check, the build and the unit tests, which need no database (ADR 0014). The gate that runs outside the box at the end of every Box run, on the developer's PC, runs the database tests against the Compose PostgreSQL.
 
-- giving the box a PostgreSQL next to it, so the agent runs the database tests itself, or
-- letting the box run unit tests only, while the gate outside the box runs the database tests.
+We chose this because it needs no new code in the Box lane and no database inside the agent's box. The cost: a change that breaks only a database test is not fixed inside the box. The run stops and the ticket gets `needs-human`.
 
-Until then, an agent in the box can run the unit tests, which need no database (ADR 0014).
+Giving the box a PostgreSQL next to it stays possible later, if that cost shows up often.
 
 ## Deferred to a later version
 
