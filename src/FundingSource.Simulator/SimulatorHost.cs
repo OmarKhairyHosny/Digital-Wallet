@@ -17,6 +17,12 @@ public static class SimulatorHost
     /// <summary>The path of the simulator's own health check.</summary>
     public const string HealthPath = "/health";
 
+    /// <summary>
+    /// The path that takes one Funding Source request and answers it (ADR 0009). It is not
+    /// under <c>/v1</c>: that prefix belongs to the wallet's API (ADR 0012).
+    /// </summary>
+    public const string RequestsPath = "/requests";
+
     public static WebApplicationBuilder CreateBuilder(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -25,6 +31,10 @@ public static class SimulatorHost
         builder.WebHost.UseUrls(string.Create(CultureInfo.InvariantCulture, $"http://localhost:{port}"));
 
         builder.Services.AddHealthChecks();
+        builder.Services.AddProblemDetails();
+
+        // One simulator for the whole app, so every request sees the same references.
+        builder.Services.AddSingleton<FundingSourceSimulator>();
         return builder;
     }
 
@@ -32,6 +42,7 @@ public static class SimulatorHost
     {
         var app = builder.Build();
         app.MapHealthChecks(HealthPath);
+        app.MapPost(RequestsPath, RequestsEndpoint.AnswerAsync);
         return app;
     }
 
