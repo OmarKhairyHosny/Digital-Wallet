@@ -1,0 +1,666 @@
+# .github/workflows/digest.yml
+# The morning digest: code that reads this repository once a day and writes one comment on
+# one issue. No AI agent runs here and nothing is paid for but a minute of a runner.
+#
+# It is off until scripts/gate.config.json on the default branch has "digest" (see
+# scripts/README.md). Then, every morning, the issue "Factory digest" gets one comment:
+#   1. Needs you: the pull requests that are ready to merge, the pull requests and tickets
+#      with "needs-human" and why, the tickets in triage, and the tickets that are ready for
+#      an agent but have no lane label, so that no lane takes them, and the tickets that
+#      can never start because of their blockers.
+#   2. The open pull requests that are not ready, and what each one waits for. Then the
+#      tickets that wait for another ticket ("Blocked by"), and for which.
+#   3. The last 24 hours: tickets opened by Intake, pull requests opened and merged, fix
+#      rounds, reviews, and the runs of the factory's workflows.
+#   4. Health: a pull request that has waited too long for the review bot, and a ticket that
+#      has waited too long for the Box poller. Both run on a PC, and this is the only place
+#      that says so when one of them has stopped.
+#
+# A pull request is ready to merge when, on its newest commit, Verify is green and the
+# review bot's check is green, and it has no "needs-human", no conflict with its base branch
+# and no person who asked for changes.
+#
+# What the health lines cannot tell: the digest sees the two pollers only through their work
+# on GitHub. When nothing waited for a poller, it cannot know whether that poller runs, and
+# it says so.
+#
+# The workflow opens the issue on its first run (label "factory-digest") and tries to pin
+# it. Subscribe to the issue to get each digest by mail. A morning without a comment means
+# the digest itself did not run. A start by hand (Actions, digest, Run workflow) always
+# writes a comment; the daily start writes one per day. A start by hand with "preview"
+# ticked writes nothing: the digest is shown in the run's summary.
+#
+# Titles of pull requests and tickets are text from outside: they are cut to 80 characters
+# and shown as plain words, with no mention, link or markup. No body text is copied.
+# Everything else is built from fixed words.
+name: digest
+
+on:
+  schedule:
+    # 06:07 UTC, after intake (04:47) and triage (05:23).
+    - cron: "7 6 * * *"
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: "Only show the digest in this run's summary. Nothing is written to the issue."
+        type: boolean
+        default: false
+
+# No job gets any permission unless it asks for it below.
+permissions: {}
+
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    name: Write the digest
+    # Only for the main branch. A run by hand from another branch does nothing.
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # It reads the repository's data and writes to one issue. It cannot push, cannot change a
+    # pull request and holds no secret.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/gate.config.json
+          sparse-checkout-cone-mode: false
+
+      - name: Write the digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PREVIEW: ${{ inputs.preview }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from datetime import datetime, timedelta, timezone
+
+          repo = os.environ["REPO"]
+          owner = repo.split("/")[0]
+          event = os.environ.get("EVENT_NAME", "")
+          preview = os.environ.get("PREVIEW", "") == "true"
+          BOT = "github-actions[bot]"
+          LABEL = "factory-digest"
+          TITLE = "Factory digest"
+          # How many pull requests and tickets one digest looks at, and how many lines one list gets.
+          LOOK_MAX = 30
+          LIST_MAX = 15
+          RED = ("failure", "timed_out", "startup_failure")
+          KIT = {".github/workflows/agent.yml": "agent", ".github/workflows/agent-fix.yml": "agent-fix",
+                 ".github/workflows/triage.yml": "triage", ".github/workflows/intake.yml": "intake",
+                 ".github/workflows/digest.yml": "digest", ".github/workflows/order.yml": "order",
+                 ".github/workflows/merge.yml": "merge"}
+          now = datetime.now(timezone.utc)
+          day_ago = now - timedelta(hours=24)
+          since = day_ago.strftime("%Y-%m-%dT%H:%M:%SZ")
+          today = now.strftime("%Y-%m-%d")
+
+          def say(text):
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+                  s.write(text + "\n")
+
+          def gh(*args, payload=None):
+              command = ["gh", "api", "-H", "Accept: application/vnd.github+json", *args]
+              if payload is not None:
+                  command += ["--input", "-"]
+              return subprocess.run(command, capture_output=True, text=True,
+                                    input=json.dumps(payload) if payload is not None else None)
+
+          def api(path, missing_ok=False):
+              r = gh(path)
+              if r.returncode != 0:
+                  if missing_ok and "404" in (r.stderr or ""):
+                      return None
+                  print(f"::error::GitHub API {path}: {r.stderr.strip()}")
+                  sys.exit(1)
+              return json.loads(r.stdout or "null")
+
+          def api_all(path, key=None, pages=5, missing_ok=False):
+              items, page = [], 1
+              while True:
+                  sep = "&" if "?" in path else "?"
+                  chunk = api(f"{path}{sep}per_page=100&page={page}", missing_ok=missing_ok)
+                  if key:
+                      chunk = (chunk or {}).get(key) or []
+                  chunk = chunk or []
+                  items += chunk
+                  if len(chunk) < 100 or page >= pages:
+                      return items
+                  page += 1
+
+          def write(method, path, payload):
+              r = gh("-X", method, path, payload=payload)
+              if r.returncode != 0:
+                  print(f"::error::GitHub API {method} {path}: {r.stderr.strip()}")
+                  return None
+              try:
+                  return json.loads(r.stdout or "{}")
+              except ValueError:
+                  return {}
+
+          def when(text):
+              try:
+                  return datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+              except ValueError:
+                  return None
+
+          def lasted(start):
+              minutes = max(0, int((now - start).total_seconds() // 60))
+              if minutes < 90:
+                  return f"{minutes} min"
+              if minutes < 48 * 60:
+                  return f"{minutes // 60} h"
+              return f"{minutes // (24 * 60)} days"
+
+          def plain(text, limit=80):
+              """A title or a reason from GitHub, as plain words: no mention, no link, no markup."""
+              text = re.sub(r"[^\w .,'+():-]", " ", str(text or "")).replace("_", " ")
+              text = re.sub(r"(?i)\bwww\.", "www ", text)
+              text = re.sub(r"\s+", " ", text).strip()
+              if len(text) > limit:
+                  text = text[:limit].rstrip() + " (cut)"
+              return text or "(no title)"
+
+          def ref(item):
+              return f"#{item['number']} {plain(item.get('title'))}"
+
+          def numbers(items):
+              return ", ".join(f"#{n}" for n in items[:LIST_MAX]) + (f" and {len(items) - LIST_MAX} more" if len(items) > LIST_MAX else "")
+
+          def listing(lines):
+              out = [f"- {line}" for line in lines[:LIST_MAX]]
+              if len(lines) > LIST_MAX:
+                  out.append(f"- and {len(lines) - LIST_MAX} more")
+              return out
+
+          def names(item):
+              return {str(l.get("name")) for l in item.get("labels") or [] if isinstance(l, dict)}
+
+          def login(item, key="user"):
+              return str((item.get(key) or {}).get("login") or "")
+
+          answers = {}
+
+          def read(path):
+              """One read of the GitHub API, None for a 404. Many tickets can name the same blocker, so each answer is kept."""
+              if path not in answers:
+                  answers[path] = api(path, missing_ok=True)
+              return answers[path]
+
+          # ---- blockers: these lines are the same in agent.yml, order.yml and digest.yml (the kit's tests check that)
+          BLOCKERS_MAX = 20
+
+          def blocker_numbers(body, repo):
+              """The tickets named under the heading "## Blocked by": (numbers, problem)."""
+              # Hidden HTML comments are not part of the ticket.
+              text = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
+              # A heading "Blocked by" with the lines under it, or one line "**Blocked by:** #12".
+              section = (re.search(r"(?im)^#{1,6}[ \t]+Blocked by[ \t:]*\r?$(.*?)(?=^#{1,6}[ \t]|\Z)", text, flags=re.S)
+                         or re.search(r"(?im)^[ \t]*\**Blocked by\**[ \t]*:\**(.*)$", text))
+              if not section:
+                  return [], None
+              # A link to a ticket of this repository counts like #N.
+              words = re.sub(r"(?i)https?://github\.com/" + re.escape(repo) + r"/(?:issues|pull)/([0-9]+)(?![\w/])", r" #\1 ", section.group(1))
+              if re.search(r"(?i)https?://\S*/(?:issues|pull)/[0-9]+", words) or re.search(r"[\w.-]+/[\w.-]+#[0-9]+", words):
+                  return [], "it names a blocker in another repository, which cannot be checked from here"
+              found = []
+              for n in re.findall(r"(?<![\w#/&])#([1-9][0-9]{0,8})(?!\w)", words):
+                  if int(n) not in found:
+                      found.append(int(n))
+              if len(found) > BLOCKERS_MAX:
+                  return [], f"it names more than {BLOCKERS_MAX} blockers"
+              return found, None
+
+          def blockers_of(number, body, repo, read):
+              """How the blockers of ticket `number` stand: (all, waits, never, problem).
+              all: every blocker's number. waits: the ones still open. never: the ones that can never be
+              done, each with the reason. A blocker is done when it is closed and not closed as "not
+              planned". read(path) reads the GitHub API and returns None for a 404."""
+              named, problem = blocker_numbers(body, repo)
+              if problem:
+                  return [], [], [], problem
+              states = {}
+              # GitHub's own "blocked by" link between tickets. A GitHub without that feature answers 404.
+              for item in read(f"repos/{repo}/issues/{number}/dependencies/blocked_by?per_page=100") or []:
+                  home = str(item.get("repository_url") or "")
+                  if home and not home.lower().endswith("/repos/" + repo.lower()):
+                      return [], [], [], "GitHub's blocking link names a ticket in another repository, which cannot be checked from here"
+                  states[int(item["number"])] = item
+              for n in named:
+                  if n not in states:
+                      states[n] = read(f"repos/{repo}/issues/{n}")
+              if number in states:
+                  return [], [], [], "it names itself as a blocker"
+              if len(states) > BLOCKERS_MAX:
+                  return [], [], [], f"it has more than {BLOCKERS_MAX} blockers"
+              waits, never = [], []
+              for n in sorted(states):
+                  item = states[n]
+                  if item is None:
+                      never.append((n, "does not exist"))
+                  elif item.get("state") == "open":
+                      waits.append(n)
+                  elif item.get("state_reason") in ("not_planned", "duplicate"):
+                      never.append((n, "was closed as not planned"))
+              return sorted(states), waits, never, None
+          # ---- end of blockers
+
+          # ------------------------------------------------------------------ the settings
+          try:
+              with open("scripts/gate.config.json", encoding="utf-8-sig") as f:
+                  config = json.load(f)
+          except (OSError, ValueError) as e:
+              say(f"The digest is off: scripts/gate.config.json could not be read ({type(e).__name__}).")
+              sys.exit(0)
+          digest = config.get("digest") if isinstance(config, dict) else None
+          if not isinstance(digest, dict):
+              say('The digest is off: scripts/gate.config.json has no "digest". See scripts/README.md.')
+              sys.exit(0)
+
+          def number(value, default, low, high):
+              if isinstance(value, bool) or not isinstance(value, int):
+                  return default
+              return max(low, min(high, value))
+
+          review_wait = number(digest.get("reviewWaitMinutes"), 60, 10, 1440)
+          box_wait = number(digest.get("boxWaitHours"), 24, 1, 168)
+          ignored = digest.get("ignorePullRequests")
+          ignored = {n for n in ignored if isinstance(n, int) and not isinstance(n, bool)} if isinstance(ignored, list) else set()
+          # The review bot is named in the fix loop's settings. Without them its check is known by its
+          # name alone, and no draft counts as waiting for a review.
+          cloud = config.get("cloud") if isinstance(config.get("cloud"), dict) else {}
+          fix = cloud.get("fix") if isinstance(cloud.get("fix"), dict) else None
+          review_app = fix.get("reviewApp") if fix else None
+          if not (isinstance(review_app, str) and re.fullmatch(r"[A-Za-z0-9-]{1,60}", review_app)):
+              review_app = None
+          check_name = fix.get("check") if fix else None
+          if not (isinstance(check_name, str) and check_name.strip()):
+              check_name = "debate-review"
+          draft_branches = []
+          if fix:
+              listed = fix.get("branches", ["cloud/"])
+              draft_branches = [b for b in listed if isinstance(b, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}/", b)] if isinstance(listed, list) else []
+
+          # The merge step (merge.yml) merges a ready pull request by itself when its ticket has this label.
+          auto_on = isinstance(config.get("autoMerge"), dict)
+          AUTO_LABEL = "auto-merge"
+          # The same labels as in merge.yml: with one of them on the ticket, the merge step leaves the pull request to a person.
+          KEPT_OUT = ("needs-human", "needs-info", "needs-triage", "wontfix", "security")
+
+          def by_review_bot(review):
+              if review_app:
+                  return login(review) == f"{review_app}[bot]"
+              return (review.get("user") or {}).get("type") == "Bot" and "<!-- debate-review head=" in (review.get("body") or "")
+
+          # ------------------------------------------------------------ the open pull requests
+          open_pulls = api_all(f"repos/{repo}/pulls?state=open")
+          not_looked_at = max(0, len(open_pulls) - LOOK_MAX)
+          ready, in_work, review_waits, for_merge_step = [], [], [], []
+          reviews_posted = 0
+          candidates = 0
+          newest_review = None
+
+          def look(pull):
+              """Everything the digest says about one pull request, read on its newest commit."""
+              global reviews_posted, candidates, newest_review
+              n, sha = pull["number"], pull["head"]["sha"]
+              branch = str(pull["head"].get("ref") or "")
+              same_repo = ((pull["head"].get("repo") or {}).get("full_name") or "") == repo
+              labels = names(pull)
+
+              checks = api_all(f"repos/{repo}/commits/{sha}/check-runs", key="check_runs")
+              mine = [c for c in checks if c.get("name") == check_name
+                      and (((c.get("app") or {}).get("slug") == review_app) if review_app else ((c.get("app") or {}).get("slug") != "github-actions"))]
+              mine.sort(key=lambda c: (str(c.get("started_at") or ""), c.get("id") or 0))
+              review = None if not mine else ("running" if mine[-1].get("status") != "completed" else str(mine[-1].get("conclusion")))
+              if mine and mine[-1].get("status") == "completed":
+                  done = when(mine[-1].get("completed_at"))
+                  if done and (newest_review is None or done > newest_review):
+                      newest_review = done
+
+              runs = (api(f"repos/{repo}/actions/workflows/verify.yml/runs?head_sha={sha}&per_page=5", missing_ok=True) or {}).get("workflow_runs") or []
+              runs = [r for r in runs if r.get("head_sha") == sha]
+              verify = None if not runs else ("running" if runs[0].get("status") != "completed" else str(runs[0].get("conclusion")))
+
+              # Since when this commit has been on GitHub: its first run or check, else the last change.
+              starts = [when(r.get("created_at")) for r in runs] + [when(c.get("started_at")) for c in checks if c not in mine]
+              starts = [s for s in starts if s]
+              pushed = min(starts) if starts else (when(pull.get("updated_at")) or now)
+
+              one = api(f"repos/{repo}/pulls/{n}")
+              conflict = one.get("mergeable") is False
+
+              reviews = api_all(f"repos/{repo}/pulls/{n}/reviews")
+              bots = [r for r in reviews if by_review_bot(r)]
+              reviews_posted += sum(1 for r in bots if (when(r.get("submitted_at")) or day_ago) > day_ago)
+              current = [r for r in bots if r.get("commit_id") == sha]
+              small = 0
+              if current:
+                  marker = re.search(r"<!-- debate-review head=[0-9a-f]+ [^>]*?\bp2=(\d+)[^>]*-->", current[-1].get("body") or "")
+                  small = int(marker.group(1)) if marker else 0
+              # A person's newest verdict counts, a plain comment does not change it.
+              verdicts = {}
+              for r in reviews:
+                  if (r.get("user") or {}).get("type") == "User" and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+                      verdicts[login(r)] = r.get("state")
+              asked = sorted(who for who, state in verdicts.items() if state == "CHANGES_REQUESTED")
+
+              # Does the review bot owe this commit a review?
+              reviewable = same_repo and n not in ignored and (not pull.get("draft") or any(branch.startswith(b) for b in draft_branches))
+              if reviewable:
+                  candidates += 1
+                  if review in (None, "running") and (now - pushed) > timedelta(minutes=review_wait):
+                      what = "no review yet" if review is None else "its review is still running"
+                      review_waits.append(f"{ref(pull)}: {what}, {lasted(pushed)} after the commit {sha[:7]} arrived")
+
+              if "needs-human" in labels:
+                  return  # listed with the reason, below
+              small_note = f" {small} small finding(s) (P2) are open." if small else ""
+              if verify == "success" and review == "success" and not conflict and not asked:
+                  draft = " It is a draft: mark it ready, then merge." if pull.get("draft") else ""
+                  unknown = " GitHub has not said yet whether it conflicts." if one.get("mergeable") is None else ""
+                  # A ticket with auto-merge: the merge step takes its pull request, unless it said on
+                  # the pull request why it did not at this commit.
+                  of_lane = re.fullmatch(r"(?:cloud|box)/issue-([1-9][0-9]{0,8})", branch)
+                  if auto_on and same_repo and of_lane:
+                      ticket = read(f"repos/{repo}/issues/{of_lane.group(1)}")
+                      if ticket and "pull_request" not in ticket and ticket.get("state") == "open" and AUTO_LABEL in names(ticket):
+                          stops = [label for label in KEPT_OUT if label in names(ticket)]
+                          said = [] if stops else [c for c in api_all(f"repos/{repo}/issues/{n}/comments") if login(c) == BOT
+                                                   and (c.get("body") or "").startswith((f"<!-- kit-merge:held sha={sha} -->", f"<!-- kit-merge:failed sha={sha} -->"))]
+                          if stops:
+                              ready.append(f"{ref(pull)}: Verify and the review are green on {sha[:7]}. The merge step leaves it to you: "
+                                           f"its ticket #{of_lane.group(1)} has {AUTO_LABEL} and also {', '.join(stops)}.{draft}{unknown}{small_note}")
+                          elif said:
+                              ready.append(f"{ref(pull)}: Verify and the review are green on {sha[:7]}. The merge step did not merge it: "
+                                           f"its comment on the pull request says why.{draft}{unknown}{small_note}")
+                          else:
+                              for_merge_step.append(f"{ref(pull)}: Verify and the review are green on {sha[:7]}, and its ticket #{of_lane.group(1)} has {AUTO_LABEL}.{unknown}{small_note}")
+                          return
+                  ready.append(f"{ref(pull)}: Verify and the review are green on {sha[:7]}.{draft}{unknown}{small_note}")
+                  return
+              why = []
+              if conflict:
+                  why.append(f"it conflicts with {plain((pull.get('base') or {}).get('ref'), 40)}")
+              if verify in RED or verify == "cancelled":
+                  why.append("Verify failed")
+              elif verify == "running":
+                  why.append("Verify is running")
+              elif verify is None:
+                  why.append("Verify has not run on this commit")
+              elif verify != "success":
+                  why.append(f"Verify ended as {plain(verify, 20)}")
+              if review == "failure":
+                  why.append("the review found blocking problems")
+              elif review == "running":
+                  why.append("the review is running")
+              elif review is None:
+                  why.append("it has no review yet")
+              elif review == "action_required":
+                  why.append("the review could not run")
+              elif review == "neutral":
+                  why.append("it is too big for the review bot")
+              elif review != "success":
+                  why.append(f"the review ended as {plain(review, 20)}")
+              if asked:
+                  why.append("a person asked for changes")
+              in_work.append(f"{ref(pull)}: {', '.join(why)}.{small_note}")
+
+          for pull in open_pulls[:LOOK_MAX]:
+              look(pull)
+
+          # ------------------------------------------------------------------- needs-human
+          handed = []
+          for item in api_all(f"repos/{repo}/issues?state=open&labels=needs-human")[:LOOK_MAX]:
+              if "pull_request" not in item:
+                  handed.append(f"{ref(item)} (ticket)")
+                  continue
+              why = ""
+              for c in reversed(api_all(f"repos/{repo}/issues/{item['number']}/comments", pages=3)):
+                  body = c.get("body") or ""
+                  if login(c) == BOT and "The fix loop stopped" in body:
+                      found = re.search(r"(?m)^Why: (.+)$", body)
+                      why = plain(found.group(1), 200) if found else ""
+                      break
+              handed.append(f"{ref(item)} (pull request)" + (f": {why}" if why else ""))
+
+          # ------------------------------------------------------------------------ triage
+          triage = []
+          for item in [i for i in api_all(f"repos/{repo}/issues?state=open&labels=needs-triage") if "pull_request" not in i][:LOOK_MAX]:
+              if "security" in names(item):
+                  triage.append(f"{ref(item)}: it has the label security, so it gets no proposal. Triage it by hand.")
+                  continue
+              comments = api_all(f"repos/{repo}/issues/{item['number']}/comments", pages=3)
+              proposed = any(login(c) == BOT and "<!-- kit-triage-proposal:" in (c.get("body") or "") for c in comments)
+              triage.append(f"{ref(item)}: " + ("its proposal waits for your label triage:approved" if proposed else "no proposal yet"))
+
+          # ----------------------------------------------------------------- the last 24 hours
+          recent = api_all(f"repos/{repo}/issues/comments?since={since}&sort=created&direction=desc", pages=3)
+          rounds, handovers, by_itself = [], [], []
+          for c in recent:
+              if login(c) != BOT or (when(c.get("created_at")) or day_ago) <= day_ago:
+                  continue
+              number_of = re.search(r"/issues/(\d+)$", str(c.get("issue_url") or ""))
+              if not number_of:
+                  continue
+              body = c.get("body") or ""
+              went_in = re.match(r"<!-- kit-merge:merged pr=(\d+) sha=(?:[0-9a-f]{40}|unknown) -->", body)
+              if went_in:
+                  # The merge step's record on the ticket whose pull request it merged.
+                  by_itself.append(f"#{went_in.group(1)} for ticket #{number_of.group(1)}")
+              elif "<!-- kit-fix-round:" in body:
+                  rounds.append(int(number_of.group(1)))
+              elif "The fix loop stopped" in body:
+                  handovers.append(int(number_of.group(1)))
+
+          from_ci = [i["number"] for i in api_all(f"repos/{repo}/issues?state=all&labels=from-ci&since={since}")
+                     if "pull_request" not in i and login(i) == BOT and (when(i.get("created_at")) or day_ago) > day_ago]
+
+          newest = api(f"repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=50") or []
+          opened = [p for p in newest if (when(p.get("created_at")) or day_ago) > day_ago]
+          def lane(pull):
+              branch = str((pull.get("head") or {}).get("ref") or "")
+              return "Cloud lane" if branch.startswith("cloud/") else "Box lane" if branch.startswith("box/") else "by hand"
+          closed = api(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=50") or []
+          merged = [p for p in closed if p.get("merged_at") and (when(p.get("merged_at")) or day_ago) > day_ago]
+          for pull in merged[:10]:
+              reviews_posted += sum(1 for r in api_all(f"repos/{repo}/pulls/{pull['number']}/reviews")
+                                    if by_review_bot(r) and (when(r.get("submitted_at")) or day_ago) > day_ago)
+
+          runs = api_all(f"repos/{repo}/actions/runs?created=%3E{since}", key="workflow_runs", pages=3)
+          # A run that was skipped did nothing, so it is not counted. The list comes newest first: the
+          # first run of a workflow in it is its newest, and only that one says how the workflow is now.
+          counts, still_failing = {}, []
+          for r in runs:
+              name = KIT.get(str(r.get("path") or "").split("@")[0])
+              if not name or r.get("status") != "completed" or r.get("conclusion") == "skipped":
+                  continue
+              if name not in counts and r.get("conclusion") in RED:
+                  still_failing.append(name)
+              total, failed = counts.get(name, (0, 0))
+              counts[name] = (total + 1, failed + (1 if r.get("conclusion") in RED else 0))
+
+          # ------------------------------------------------- tickets that are ready for an agent
+          # Three things are read from them: the tickets no lane will take (a lane starts on its lane
+          # label, and nothing but a person adds one), the tickets that wait for another ticket, and
+          # the tickets that wait for the Box poller.
+          box_waits, box_waiting, no_lane, waiting, stuck, waiting_on = [], 0, [], [], [], {}
+          in_lane = {"box": [], "cloud": []}
+          for item in [i for i in api_all(f"repos/{repo}/issues?state=open&labels=ready-for-agent") if "pull_request" not in i]:
+              labels = names(item)
+              if labels & {"needs-triage", "needs-info", "wontfix", "security", "needs-human"}:
+                  continue
+              if not any(l.startswith("lane:") for l in labels):
+                  no_lane.append(f"{ref(item)}: it has ready-for-agent and no lane label. Add lane:box or lane:cloud to start it.")
+              elif "lane:box" in labels:
+                  in_lane["box"].append(item)
+              elif "lane:cloud" in labels:
+                  in_lane["cloud"].append(item)
+          # Each lane has its own limit, so many tickets of one lane cannot hide the other lane's.
+          tickets_not_looked_at = sum(max(0, len(items) - LOOK_MAX) for items in in_lane.values())
+          for lane_name in ("box", "cloud"):
+              for item in in_lane[lane_name][:LOOK_MAX]:
+                  n = item["number"]
+                  if api(f"repos/{repo}/pulls?state=all&head={owner}:{lane_name}/issue-{n}&per_page=1"):
+                      continue
+                  # A ticket that names an open ticket under "Blocked by" is not started by its lane.
+                  everyone, waits, never, problem = blockers_of(n, item.get("body"), repo, read)
+                  if problem:
+                      stuck.append(f"{ref(item)}: {problem}. Correct its blockers.")
+                      continue
+                  if never:
+                      stuck.append(f"{ref(item)}: " + "; ".join(f"its blocker #{b} {why}" for b, why in never) + ". Correct its blockers.")
+                      continue
+                  if waits:
+                      waiting_on[n] = waits
+                      waiting.append((item, waits))
+                      continue
+                  if lane_name != "box":
+                      continue
+                  box_waiting += 1
+                  added = [when(e.get("created_at")) for e in api_all(f"repos/{repo}/issues/{n}/events", pages=3)
+                           if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == "lane:box"]
+                  added = [a for a in added if a]
+                  start = max(added) if added else (when(item.get("updated_at")) or now)
+                  if (now - start) > timedelta(hours=box_wait):
+                      box_waits.append(f"{ref(item)}: no pull request yet, {lasted(start)} after it got lane:box")
+
+          def in_circle(start):
+              """True when the ticket waits, through other waiting tickets, for itself."""
+              seen, todo = set(), list(waiting_on.get(start, []))
+              while todo:
+                  n = todo.pop()
+                  if n == start:
+                      return True
+                  if n not in seen:
+                      seen.add(n)
+                      todo += waiting_on.get(n, [])
+              return False
+
+          waits_lines = []
+          for item, waits in waiting:
+              if in_circle(item["number"]):
+                  stuck.append(f"{ref(item)}: it waits for {numbers(waits)}, and through them for itself. Correct the blockers of one of these tickets.")
+              else:
+                  waits_lines.append(f"{ref(item)}: waits for {numbers(waits)}")
+
+          # ------------------------------------------------------------------------ the text
+          lines = [f"<!-- kit-digest:v1 date={today} -->", f"## Digest of {now.strftime('%d %b %Y')}", "", "### Needs you", ""]
+          if not (ready or handed or triage or no_lane or stuck):
+              lines += ["Nothing waits for you.", ""]
+          if ready:
+              lines += [f"**Ready to merge ({len(ready)})**", ""] + listing(ready) + [""]
+          if handed:
+              lines += [f"**Handed to a human ({len(handed)})**", ""] + listing(handed) + [""]
+          if triage:
+              lines += [f"**Triage ({len(triage)})**", ""] + listing(triage) + [""]
+          if no_lane:
+              lines += [f"**Ready, but in no lane ({len(no_lane)})**", ""] + listing(no_lane) + [""]
+          if stuck:
+              lines += [f"**Tickets that can never start ({len(stuck)})**", ""] + listing(stuck) + [""]
+          if for_merge_step:
+              lines += ["### Pull requests the merge step takes", "",
+                        "Their ticket has auto-merge. Each is merged by itself once its branch holds the newest main branch, the main branch is not red and the day's limit is not used up.", ""] + listing(for_merge_step) + [""]
+          if in_work:
+              lines += ["### Open pull requests that are not ready", ""] + listing(in_work) + [""]
+          if waits_lines:
+              lines += ["### Tickets that wait for another ticket", "",
+                        "Each starts by itself when the tickets it waits for are closed.", ""] + listing(waits_lines) + [""]
+          if tickets_not_looked_at:
+              lines += [f"{tickets_not_looked_at} more ticket(s) with a lane label were not looked at: one digest reads {LOOK_MAX} of each lane.", ""]
+          if not_looked_at:
+              lines += [f"{not_looked_at} more open pull request(s) were not looked at: one digest reads {LOOK_MAX}.", ""]
+
+          lines += ["### Last 24 hours", ""]
+          day = []
+          if from_ci:
+              day.append(f"Tickets opened by Intake: {len(from_ci)} ({numbers(from_ci)})")
+          if opened:
+              day.append(f"Pull requests opened: {len(opened)} (" + ", ".join(f"#{p['number']} {lane(p)}" for p in opened[:LIST_MAX]) + ")")
+          if rounds:
+              day.append(f"Fix rounds pushed: {len(rounds)} (on {numbers(sorted(set(rounds)))})")
+          if handovers:
+              day.append(f"Handed to a human by the fix loop: {len(handovers)} ({numbers(sorted(set(handovers)))})")
+          if reviews_posted:
+              day.append(f"Reviews posted by the review bot: {reviews_posted}")
+          if merged:
+              day.append(f"Pull requests merged: {len(merged)} ({numbers([p['number'] for p in merged])})")
+          if by_itself:
+              day.append(f"Merged by the merge step, without a person: {len(by_itself)} (" + ", ".join(by_itself[:LIST_MAX]) + ")")
+          if counts:
+              day.append("Runs of the factory's workflows: " + ", ".join(
+                  f"{name} {total}" + (f" ({failed} failed)" if failed else "") for name, (total, failed) in sorted(counts.items())))
+          lines += (listing(day) if day else ["Nothing happened."]) + [""]
+
+          lines += ["### Health", ""]
+          if review_waits:
+              lines += [f"**The review bot looks stopped.** {len(review_waits)} pull request(s) have waited more than {review_wait} minutes:", ""] + listing(review_waits) + [""]
+          elif candidates and newest_review:
+              lines += [f"- Review bot: no pull request has waited more than {review_wait} minutes. Its newest review on an open pull request ended {lasted(newest_review)} ago."]
+          elif candidates:
+              lines += [f"- Review bot: no pull request has waited more than {review_wait} minutes."]
+          else:
+              lines += ["- Review bot: no pull request needed a review, so this digest cannot tell whether it runs."]
+          if box_waits:
+              lines += ([] if lines[-1] == "" else [""]) + [f"**The Box poller looks stopped.** {len(box_waits)} ticket(s) have waited more than {box_wait} hours:", ""] + listing(box_waits) + [""]
+          elif box_waiting:
+              lines += [f"- Box poller: {box_waiting} ticket(s) wait for it, none for more than {box_wait} hours."]
+          else:
+              lines += ["- Box poller: no ticket waits for it, so this digest cannot tell whether it runs."]
+          if still_failing:
+              lines += ["- The newest run of these workflows of the factory failed: " + ", ".join(sorted(still_failing)) + ". See the Actions tab."]
+          lines += ["", f"<sub>Written by code, with no AI agent, from this repository's data: {os.environ['RUN_URL']}. Titles are cut and shown as plain words.</sub>"]
+          text = "\n".join(lines)
+          if len(text) > 60000:
+              text = text[:60000] + "\n\n(cut)"
+
+          # ----------------------------------------------------------------------- the issue
+          if preview:
+              say("Preview: nothing was written to GitHub. This is the digest as it would be written now.\n\n" + text)
+              sys.exit(0)
+          mine = [i for i in api_all(f"repos/{repo}/issues?state=open&labels={LABEL}&sort=created&direction=asc")
+                  if "pull_request" not in i and login(i) == BOT]
+          if mine:
+              issue = mine[0]["number"]
+          else:
+              # The label may be there already: then this call fails, and that is fine.
+              gh("-X", "POST", f"repos/{repo}/labels", payload={"name": LABEL, "color": "0e8a16",
+                                                              "description": "The factory's daily digest"})
+              made = write("POST", f"repos/{repo}/issues", {"title": TITLE, "labels": [LABEL], "body": "\n".join([
+                  "The factory writes one comment here every morning: what waits for a person, what happened in the last 24 hours, and whether work has waited too long for the review bot or the Box poller.",
+                  "",
+                  "It is written by code (`.github/workflows/digest.yml`), with no AI agent. Subscribe to this issue to get each digest by mail. To stop it, take `digest` out of `scripts/gate.config.json`.",
+                  "",
+                  "A morning without a comment means the digest itself did not run."])})
+              if not made or not made.get("number"):
+                  print("::error::The digest issue could not be opened, so there is nowhere to write the digest.")
+                  sys.exit(1)
+              issue = made["number"]
+              pinned = subprocess.run(["gh", "api", "graphql", "-f", "query=mutation($id:ID!){pinIssue(input:{issueId:$id}){issue{number}}}",
+                                       "-f", f"id={made.get('node_id') or ''}"], capture_output=True, text=True)
+              say(f"Opened the digest issue #{issue}." + ("" if pinned.returncode == 0 else " It could not be pinned by this workflow: pin it by hand (the issue's menu, Pin issue)."))
+
+          if event == "schedule":
+              already = api_all(f"repos/{repo}/issues/{issue}/comments?since={today}T00:00:00Z", pages=2)
+              if any(login(c) == BOT and f"<!-- kit-digest:v1 date={today} -->" in (c.get("body") or "") for c in already):
+                  say(f"Issue #{issue} already has the digest of {today}. Nothing was written.")
+                  sys.exit(0)
+
+          if write("POST", f"repos/{repo}/issues/{issue}/comments", {"body": text}) is None:
+              print("::error::The digest could not be written to its issue.")
+              sys.exit(1)
+          say(f"The digest of {today} is on issue #{issue}: {len(ready)} ready to merge, {len(handed)} handed to a human, {len(triage)} in triage, {len(no_lane)} ready but in no lane, {len(stuck)} that can never start, {len(waits_lines)} waiting for another ticket.")
+          PY

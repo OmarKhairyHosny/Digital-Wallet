@@ -1,0 +1,237 @@
+# .github/workflows/order.yml
+# The order of work for the Cloud lane. A ticket that names other tickets under
+# "## Blocked by" (or through GitHub's own "blocked by" link) is not built while one of them
+# is open: agent.yml ends without building. This workflow starts such a ticket when its last
+# blocker is closed.
+#
+# It runs when an issue is closed, once a day for a close that was missed, and by hand
+# (Actions, order, Run workflow). Code only: no AI agent, no secret, and it builds nothing
+# itself. For each open ticket with "ready-for-agent" and "lane:cloud" that has blockers and
+# whose blockers are all done, it writes one comment on the ticket and starts agent.yml with
+# the ticket's number. agent.yml then checks the ticket like any other, and also that the
+# repository owner added lane:cloud. So this workflow can never start a ticket the owner
+# did not approve.
+#
+# A blocker is done when it is closed and not closed as "not planned". A ticket is started
+# this way only once: the comment is the record. To run it again, take lane:cloud off and
+# add it again. The Box lane needs no such step: its poller looks again every few minutes.
+name: order
+
+on:
+  issues:
+    types: [closed]
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+# No job gets any permission unless it asks for it below.
+permissions: {}
+
+# One run at a time, so two closes at the same moment cannot start one ticket twice.
+concurrency:
+  group: order
+  cancel-in-progress: false
+
+jobs:
+  next:
+    name: Start the tickets whose blockers are done
+    # Not for a pull request, and not for a ticket closed as "not planned": that close
+    # unblocks nothing.
+    if: github.event_name != 'issues' || (!github.event.issue.pull_request && github.event.issue.state_reason != 'not_planned')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # To see whether a ticket's branch exists already.
+      contents: read
+      pull-requests: read
+      # To read tickets, and to write the one comment on a ticket it starts.
+      issues: write
+      # To start agent.yml.
+      actions: write
+    steps:
+      - name: Start the tickets whose blockers are done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT_NAME: ${{ github.event_name }}
+          CLOSED: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          repo = os.environ["REPO"]
+          owner = repo.split("/")[0]
+          BOT = "github-actions[bot]"
+          # agent.yml writes the first mark on a ticket it did not build because a blocker was open.
+          # This workflow writes the second one on a ticket it starts.
+          WAITING = "<!-- kit-order:waiting -->"
+          STARTED = "<!-- kit-order:started -->"
+          # How many waiting tickets one run looks at, and how many it starts.
+          LOOK_MAX = 50
+          START_MAX = 10
+
+          def say(text):
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+                  s.write(text + "\n")
+
+          def gh(*args, payload=None):
+              command = ["gh", "api", "-H", "Accept: application/vnd.github+json", *args]
+              if payload is not None:
+                  command += ["--input", "-"]
+              return subprocess.run(command, capture_output=True, text=True,
+                                    input=json.dumps(payload) if payload is not None else None)
+
+          def read(path):
+              """One read of the GitHub API. None for a 404."""
+              r = gh(path)
+              if r.returncode != 0:
+                  if "404" in (r.stderr or ""):
+                      return None
+                  print(f"::error::GitHub API {path}: {r.stderr.strip()}")
+                  sys.exit(1)
+              return json.loads(r.stdout or "null")
+
+          def read_all(path, pages=5):
+              items, page = [], 1
+              while True:
+                  sep = "&" if "?" in path else "?"
+                  chunk = read(f"{path}{sep}per_page=100&page={page}") or []
+                  items += chunk
+                  if len(chunk) < 100 or page >= pages:
+                      return items
+                  page += 1
+
+          # ---- blockers: these lines are the same in agent.yml, order.yml and digest.yml (the kit's tests check that)
+          BLOCKERS_MAX = 20
+
+          def blocker_numbers(body, repo):
+              """The tickets named under the heading "## Blocked by": (numbers, problem)."""
+              # Hidden HTML comments are not part of the ticket.
+              text = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
+              # A heading "Blocked by" with the lines under it, or one line "**Blocked by:** #12".
+              section = (re.search(r"(?im)^#{1,6}[ \t]+Blocked by[ \t:]*\r?$(.*?)(?=^#{1,6}[ \t]|\Z)", text, flags=re.S)
+                         or re.search(r"(?im)^[ \t]*\**Blocked by\**[ \t]*:\**(.*)$", text))
+              if not section:
+                  return [], None
+              # A link to a ticket of this repository counts like #N.
+              words = re.sub(r"(?i)https?://github\.com/" + re.escape(repo) + r"/(?:issues|pull)/([0-9]+)(?![\w/])", r" #\1 ", section.group(1))
+              if re.search(r"(?i)https?://\S*/(?:issues|pull)/[0-9]+", words) or re.search(r"[\w.-]+/[\w.-]+#[0-9]+", words):
+                  return [], "it names a blocker in another repository, which cannot be checked from here"
+              found = []
+              for n in re.findall(r"(?<![\w#/&])#([1-9][0-9]{0,8})(?!\w)", words):
+                  if int(n) not in found:
+                      found.append(int(n))
+              if len(found) > BLOCKERS_MAX:
+                  return [], f"it names more than {BLOCKERS_MAX} blockers"
+              return found, None
+
+          def blockers_of(number, body, repo, read):
+              """How the blockers of ticket `number` stand: (all, waits, never, problem).
+              all: every blocker's number. waits: the ones still open. never: the ones that can never be
+              done, each with the reason. A blocker is done when it is closed and not closed as "not
+              planned". read(path) reads the GitHub API and returns None for a 404."""
+              named, problem = blocker_numbers(body, repo)
+              if problem:
+                  return [], [], [], problem
+              states = {}
+              # GitHub's own "blocked by" link between tickets. A GitHub without that feature answers 404.
+              for item in read(f"repos/{repo}/issues/{number}/dependencies/blocked_by?per_page=100") or []:
+                  home = str(item.get("repository_url") or "")
+                  if home and not home.lower().endswith("/repos/" + repo.lower()):
+                      return [], [], [], "GitHub's blocking link names a ticket in another repository, which cannot be checked from here"
+                  states[int(item["number"])] = item
+              for n in named:
+                  if n not in states:
+                      states[n] = read(f"repos/{repo}/issues/{n}")
+              if number in states:
+                  return [], [], [], "it names itself as a blocker"
+              if len(states) > BLOCKERS_MAX:
+                  return [], [], [], f"it has more than {BLOCKERS_MAX} blockers"
+              waits, never = [], []
+              for n in sorted(states):
+                  item = states[n]
+                  if item is None:
+                      never.append((n, "does not exist"))
+                  elif item.get("state") == "open":
+                      waits.append(n)
+                  elif item.get("state_reason") in ("not_planned", "duplicate"):
+                      never.append((n, "was closed as not planned"))
+              return sorted(states), waits, never, None
+          # ---- end of blockers
+
+          refs = lambda ns: ", ".join(f"#{n}" for n in ns)
+          closed = int(os.environ["CLOSED"]) if (os.environ.get("CLOSED") or "").isdigit() else None
+          tickets = [i for i in read_all(f"repos/{repo}/issues?state=open&labels=ready-for-agent,lane:cloud&sort=created&direction=asc")
+                     if "pull_request" not in i]
+          if len(tickets) > LOOK_MAX:
+              say(f"{len(tickets) - LOOK_MAX} more ticket(s) were not looked at: one run reads {LOOK_MAX}. The daily run takes the rest.")
+          started, failed = [], []
+          for item in tickets[:LOOK_MAX]:
+              n = int(item["number"])
+              labels = {l["name"] for l in item.get("labels") or []}
+              kept_out = sorted(labels & {"needs-triage", "needs-info", "wontfix", "security", "ready-for-human",
+                                          "needs-human", "lane:pair", "lane:box"})
+              if kept_out:
+                  say(f"- #{n}: not started, it has the label {', '.join(kept_out)}.")
+                  continue
+              everyone, waits, never, problem = blockers_of(n, item.get("body"), repo, read)
+              if problem:
+                  say(f"- #{n}: cannot start, {problem}.")
+                  continue
+              if not everyone:
+                  continue
+              if never:
+                  say(f"- #{n}: can never start, " + "; ".join(f"its blocker #{b} {why}" for b, why in never) + ".")
+                  continue
+              if waits:
+                  say(f"- #{n}: still waits for {refs(waits)}.")
+                  continue
+              # Its blockers are all done. Was it started already?
+              if read(f"repos/{repo}/git/ref/heads/cloud/issue-{n}") is not None:
+                  continue
+              if read(f"repos/{repo}/pulls?state=all&head={owner}:cloud/issue-{n}&per_page=1"):
+                  continue
+              notes = [c for c in read_all(f"repos/{repo}/issues/{n}/comments") if ((c.get("user") or {}).get("login") or "") == BOT]
+              waited = max([str(c.get("created_at") or "") for c in notes if WAITING in (c.get("body") or "")], default="")
+              begun = max([str(c.get("created_at") or "") for c in notes if STARTED in (c.get("body") or "")], default="")
+              if not waited:
+                  # agent.yml never held it back: its own label started it. A run of it that failed is
+                  # not this workflow's work.
+                  continue
+              if begun >= waited:
+                  say(f"- #{n}: its blockers are done and it was started before. To run it again, take lane:cloud off and add it again.")
+                  continue
+              if len(started) >= START_MAX:
+                  say(f"- #{n}: its blockers are done. Not started in this run: one run starts {START_MAX}. The daily run takes it.")
+                  continue
+              # The comment first: it is the record that keeps a ticket from being started twice.
+              r = gh("-X", "POST", f"repos/{repo}/issues/{n}/comments", payload={"body":
+                  f"{STARTED}\nEvery ticket this one waited for is closed: {refs(everyone)}. The Cloud lane starts it now. "
+                  f"Started by code, with no AI agent: {os.environ['RUN_URL']}"})
+              if r.returncode != 0:
+                  print(f"::error::Could not write the comment on #{n}, so it was not started: {r.stderr.strip()}")
+                  failed.append(n)
+                  continue
+              note = json.loads(r.stdout or "{}")
+              r = gh("-X", "POST", f"repos/{repo}/actions/workflows/agent.yml/dispatches",
+                     payload={"ref": os.environ["BASE_BRANCH"], "inputs": {"issue": str(n)}})
+              if r.returncode != 0:
+                  print(f"::error::Could not start agent.yml for #{n}: {r.stderr.strip()}")
+                  failed.append(n)
+                  # Without a start the record would be wrong, and it would keep the ticket from ever starting.
+                  if note.get("id"):
+                      gh("-X", "DELETE", f"repos/{repo}/issues/comments/{note['id']}")
+                  continue
+              started.append(n)
+              say(f"- #{n}: started. Its blockers are done: {refs(everyone)}.")
+
+          if closed and not started and not failed:
+              say(f"No ticket was started after #{closed} closed.")
+          elif not started and not failed:
+              say("No ticket was started.")
+          if failed:
+              sys.exit(1)
+          PY

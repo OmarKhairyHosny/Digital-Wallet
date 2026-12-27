@@ -1,0 +1,575 @@
+# .github/workflows/merge.yml
+# The merge step: it merges a pull request of an agent lane without a person, but only for a
+# ticket the repository owner marked with the label "auto-merge". Every other pull request
+# waits for a person, as before.
+#
+# It is off until scripts/gate.config.json on the main branch has "autoMerge" (see
+# scripts/README.md). Code only: no AI agent, and nothing of a pull request is checked out
+# or run here.
+#
+# A pull request is merged only when all of this holds on its newest commit:
+#   - it comes from a branch cloud/issue-N or box/issue-N of this repository, onto the main
+#     branch, and ticket N is open and has the label "auto-merge", added by the repository
+#     owner;
+#   - Verify passed and the review bot's check passed, and no person asked for changes;
+#   - no "needs-human" label, and no conflict;
+#   - it changes no file under .github/, .claude/ or the gate scripts, none that
+#     "protectedPaths" in the settings names, and none under autoMerge.neverPaths;
+#   - its branch holds the newest main branch. If not, this step brings the main branch in
+#     (one pull request per run, at most 3 times per pull request) and the checks run again;
+#   - the main branch is not red (no open ticket from intake.yml);
+#   - fewer than autoMerge.maxPerDay (default 3) were merged this way today (UTC).
+# Then it marks the pull request ready and merges it with squash. The merge names the commit
+# that was checked, so a commit pushed in the last second cancels the merge instead of
+# slipping in. One comment on the ticket says which commit went in and how to undo it.
+#
+# Four calls use the secret AGENT_GH_TOKEN, the key that already pushes the agent's
+# branches: mark ready, bring the main branch in, merge, and back to draft when GitHub
+# refuses the merge. A merge made with the workflow's own key would start no other workflow:
+# intake.yml would not test the main branch, and order.yml would not start the next ticket.
+# Everything else uses the workflow's own key.
+#
+# It runs when the review bot's check or Verify passes, when "auto-merge" is added to a
+# ticket, once a day, and by hand (Actions, merge, Run workflow).
+name: merge
+
+on:
+  check_run:
+    types: [completed]
+  # The kit's verify.yml is named "Verify". If you renamed yours, change the name here too.
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+  issues:
+    types: [labeled]
+  schedule:
+    # 05:27 UTC, before order (05:37) and the digest (06:07).
+    - cron: "27 5 * * *"
+  workflow_dispatch:
+
+# No job gets any permission unless it asks for it below.
+permissions: {}
+
+# One run at a time, so two runs can never merge at the same moment.
+concurrency:
+  group: merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge what is ready and marked
+    # Only for the main branch. A passed check, a passed Verify run on a pull request, the
+    # label on a ticket, the daily run, or a run by hand. Everything else is checked below.
+    if: >-
+      github.ref_name == 'main' && (
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'check_run' && github.event.check_run.conclusion == 'success' && github.event.check_run.app.slug != 'github-actions') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issues' && github.event.label.name == 'auto-merge' && !github.event.issue.pull_request))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # To read the settings, and how far a branch is behind the main branch.
+      contents: read
+      # To read pull requests and to write a comment on one.
+      pull-requests: write
+      # To read tickets and to write the comment on a ticket whose pull request is merged.
+      issues: write
+      checks: read
+      actions: read
+    steps:
+      # The settings as they are on the main branch: a pull request cannot switch this on.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/gate.config.json
+          sparse-checkout-cone-mode: false
+
+      # Everything from GitHub reaches the script through the API, never pasted in with ${{ }}.
+      - name: Merge what is ready and marked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: main
+          SERVER: ${{ github.server_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # How long to wait between two looks at something GitHub is still working out.
+          WAIT_SECONDS: "5"
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys, time, urllib.parse
+          from datetime import datetime, timezone
+
+          repo = os.environ["REPO"]
+          owner = repo.split("/")[0]
+          base = os.environ["BASE_BRANCH"]
+          server = os.environ.get("SERVER") or "https://github.com"
+          run_url = os.environ.get("RUN_URL", "")
+          # The personal key. It is taken out of this script's own environment, so that only the
+          # calls that name it below carry it.
+          agent_token = os.environ.pop("AGENT_GH_TOKEN", "")
+          try:
+              wait = max(0, min(30, int(os.environ.get("WAIT_SECONDS") or 5)))
+          except ValueError:
+              wait = 5
+          BOT = "github-actions[bot]"
+          LABEL = "auto-merge"
+          # The marks at the start of this workflow's comments. "merging" is written on the ticket
+          # before the merge and becomes "merged" after it: both count toward the day's limit.
+          MERGING = "<!-- kit-merge:merging "
+          MERGED = "<!-- kit-merge:merged "
+          UPDATED = "<!-- kit-merge:updated -->"
+          HELD = "<!-- kit-merge:held sha="
+          # A call that changes something failed at this commit. It is not tried again for the same
+          # commit while this comment is there: a person deletes the comment to let it try once more.
+          FAILED = "<!-- kit-merge:failed sha="
+          # How many pull requests one run looks at, and how often one pull request's branch is
+          # brought up to date with the main branch.
+          LOOK_MAX = 30
+          UPDATE_MAX = 3
+          # How often the merge call is made for one pull request in one run.
+          MERGE_TRIES = 3
+          # GitHub lists at most 3000 changed files of a pull request.
+          FILES_MAX = 3000
+          # The kit's own files, which the gate keeps every agent away from whatever the settings say.
+          # Only a person merges a change to them. The project's own list, "protectedPaths" in the
+          # settings, is added to these below.
+          PROTECTED = re.compile(r"^(\.github/|\.claude/|scripts/gate|scripts/hooks/|scripts/(install-hooks|gh|ship|sync|github-setup)\.ps1$|scripts/kit-manifest\.json$)", re.I)
+          # These labels on the ticket keep its pull request with a person.
+          KEPT_OUT = {"needs-human", "needs-info", "needs-triage", "wontfix", "security"}
+          RED = ("failure", "timed_out", "startup_failure")
+          now = datetime.now(timezone.utc)
+          today = now.strftime("%Y-%m-%d")
+
+          def say(text):
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+                  s.write(text + "\n")
+
+          def wrong(message):
+              # A wrong setting never merges.
+              print(f"::error::{message}")
+              sys.exit(1)
+
+          def run(command, payload=None, as_agent=False):
+              env = dict(os.environ)
+              if as_agent:
+                  env["GH_TOKEN"] = agent_token
+              return subprocess.run(command, capture_output=True, text=True, env=env,
+                                    input=json.dumps(payload) if payload is not None else None)
+
+          def gh(*args, payload=None, as_agent=False):
+              command = ["gh", "api", "-H", "Accept: application/vnd.github+json", *args]
+              if payload is not None:
+                  command += ["--input", "-"]
+              return run(command, payload, as_agent)
+
+          def graphql(query, node):
+              """One change through GraphQL, made with the personal key. True when GitHub did it."""
+              r = run(["gh", "api", "graphql", "-f", f"query={query}", "-f", f"id={node}"], as_agent=True)
+              try:
+                  answer = json.loads(r.stdout or "{}")
+              except ValueError:
+                  answer = {"errors": [{"message": "not JSON"}]}
+              if r.returncode != 0 or not isinstance(answer, dict) or answer.get("errors"):
+                  return False, (r.stderr or "").strip() or json.dumps(answer.get("errors") if isinstance(answer, dict) else answer)
+              return True, ""
+
+          def read(path):
+              """One read of the GitHub API. None for a 404."""
+              r = gh(path)
+              if r.returncode != 0:
+                  if "404" in (r.stderr or ""):
+                      return None
+                  print(f"::error::GitHub API {path}: {r.stderr.strip()}")
+                  sys.exit(1)
+              return json.loads(r.stdout or "null")
+
+          def read_all(path, pages=5, key=None):
+              """Every page of a list: (items, whole). whole is False when there were more pages than read."""
+              items, page = [], 1
+              while True:
+                  sep = "&" if "?" in path else "?"
+                  chunk = read(f"{path}{sep}per_page=100&page={page}")
+                  if key:
+                      chunk = (chunk or {}).get(key)
+                  chunk = chunk or []
+                  items += chunk
+                  if len(chunk) < 100:
+                      return items, True
+                  if page >= pages:
+                      return items, False
+                  page += 1
+
+          def when(text):
+              try:
+                  return datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+              except ValueError:
+                  return None
+
+          def plain(text, limit=160):
+              """Words from GitHub or from a file's name, as plain words: no mention, no link, no markup."""
+              text = re.sub(r"[^\w .,'+()/:-]", " ", str(text or ""))
+              text = re.sub(r"(?i)\bwww\.", "www ", text).replace("://", " ")
+              text = re.sub(r"\s+", " ", text).strip()
+              if len(text) > limit:
+                  text = text[:limit].rstrip() + " (cut)"
+              return text or "(nothing)"
+
+          def glob_regex(glob):
+              """The gate's own rule for one entry of "protectedPaths" (Convert-GlobToRegex in
+              scripts/gate.ps1): ** crosses folders, * and ? stay inside one name, and an entry without
+              a wildcard is that file or everything under that folder. Letter case does not matter."""
+              g = glob.strip().replace("\\", "/")
+              if g.startswith("./"):
+                  g = g[2:]
+              if g.endswith("/"):
+                  g += "**"
+              wild = "*" in g or "?" in g
+              out, i = "", 0
+              while i < len(g):
+                  if g[i] == "*":
+                      if g[i + 1:i + 2] == "*":
+                          if g[i + 2:i + 3] == "/":
+                              out += "(?:.*/)?"
+                              i += 3
+                          else:
+                              out += ".*"
+                              i += 2
+                      else:
+                          out += "[^/]*"
+                          i += 1
+                  elif g[i] == "?":
+                      out += "[^/]"
+                      i += 1
+                  else:
+                      out += re.escape(g[i])
+                      i += 1
+              return re.compile(out + ("" if wild else "(?:/.*)?"), re.I | re.S)
+
+          def login(item, key="user"):
+              return str((item.get(key) or {}).get("login") or "")
+
+          def names(item):
+              return {str(l.get("name")) for l in item.get("labels") or [] if isinstance(l, dict)}
+
+          # ------------------------------------------------------------------ the settings
+          try:
+              with open("scripts/gate.config.json", encoding="utf-8-sig") as f:
+                  config = json.load(f)
+          except (OSError, ValueError) as e:
+              say(f"The merge step is off: scripts/gate.config.json could not be read ({type(e).__name__}).")
+              sys.exit(0)
+          auto = config.get("autoMerge") if isinstance(config, dict) else None
+          if auto is None:
+              say('The merge step is off: scripts/gate.config.json has no "autoMerge". See scripts/README.md.')
+              sys.exit(0)
+          if not isinstance(auto, dict):
+              wrong('"autoMerge" in scripts/gate.config.json must be an object, like { "maxPerDay": 3, "neverPaths": [] }.')
+          unknown = sorted(set(auto) - {"maxPerDay", "neverPaths", "reviewApp"})
+          if unknown:
+              # A misspelled name would protect nothing without anyone noticing.
+              wrong("autoMerge has a setting this workflow does not know: " + ", ".join(plain(k, 40) for k in unknown)
+                    + ". It knows maxPerDay, neverPaths and reviewApp.")
+          max_per_day = auto.get("maxPerDay", 3)
+          if isinstance(max_per_day, bool) or not isinstance(max_per_day, int) or not 1 <= max_per_day <= 20:
+              wrong("autoMerge.maxPerDay must be a whole number from 1 to 20.")
+          never_paths = auto.get("neverPaths", [])
+          if (not isinstance(never_paths, list) or len(never_paths) > 50
+                  or not all(isinstance(p, str) and re.fullmatch(r"[A-Za-z0-9_.@+ -]+(/[A-Za-z0-9_.@+ -]+)*/?", p)
+                             and not any(part in (".", "..") for part in p.rstrip("/").split("/")) for p in never_paths)):
+              wrong('autoMerge.neverPaths must be a list of at most 50 plain paths from the top of the repository, like ["src/payments/", "db/migrations/"].')
+          never_paths = [p.rstrip("/").lower() for p in never_paths]
+          # The files the gate lets no agent change (rule R4): the project's own list. Verify runs the
+          # gate as a human, where such a change is only a warning, so this step refuses it itself.
+          protected_paths = config.get("protectedPaths", [])
+          if (not isinstance(protected_paths, list) or len(protected_paths) > 200
+                  or not all(isinstance(p, str) and len(p) <= 300 for p in protected_paths)):
+              wrong('"protectedPaths" in scripts/gate.config.json must be a list of at most 200 path patterns. '
+                    "The merge step refuses every pull request that changes one of them, so it has to read the list.")
+          protected = [glob_regex(p) for p in protected_paths if p.strip()]
+          cloud = config.get("cloud") if isinstance(config.get("cloud"), dict) else {}
+          fix = cloud.get("fix") if isinstance(cloud.get("fix"), dict) else {}
+          review_app = auto.get("reviewApp", fix.get("reviewApp"))
+          if not (isinstance(review_app, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}", review_app)):
+              wrong("The merge step needs the review bot's GitHub App name (its slug), for example my-review-bot: "
+                    "as autoMerge.reviewApp, or as cloud.fix.reviewApp.")
+          check_name = fix.get("check")
+          if not (isinstance(check_name, str) and check_name.strip()):
+              check_name = "debate-review"
+          if not agent_token:
+              wrong("The merge step is on, and the secret AGENT_GH_TOKEN is missing. Without it nothing is merged.")
+
+          # ------------------------------------------------------------- is the main branch red
+          red, _ = read_all(f"repos/{repo}/issues?state=open&labels=from-ci")
+          red = [i for i in red if "pull_request" not in i and login(i) == BOT
+                 and (i.get("body") or "").startswith("<!-- kit-intake:v1 key=ci:")]
+          if red:
+              say("Nothing is merged while the main branch is red: " + ", ".join(f"#{i['number']}" for i in red[:5])
+                  + ". Intake closes that ticket when the main branch is green again.")
+              sys.exit(0)
+
+          # ---------------------------------------------------------- how many were merged today
+          recent, whole = read_all(f"repos/{repo}/issues/comments?since={today}T00:00:00Z&sort=created&direction=desc", pages=10)
+          if not whole:
+              say("Nothing is merged: today's comments are too many to count the merges in them.")
+              sys.exit(0)
+          merged_today = sum(1 for c in recent if login(c) == BOT and (c.get("body") or "").startswith((MERGING, MERGED))
+                             and str(c.get("created_at") or "")[:10] == today)
+
+          # ------------------------------------------------------------- the open pull requests
+          lane = re.compile(r"(?:cloud|box)/issue-([1-9][0-9]{0,8})")
+          pulls, _ = read_all(f"repos/{repo}/pulls?state=open&base={urllib.parse.quote(base, safe='')}&sort=created&direction=asc")
+          pulls = [p for p in pulls if lane.fullmatch(str((p.get("head") or {}).get("ref") or ""))
+                   and (((p.get("head") or {}).get("repo") or {}).get("full_name") or "") == repo
+                   and str((p.get("base") or {}).get("ref") or "") == base]
+          if len(pulls) > LOOK_MAX:
+              say(f"{len(pulls) - LOOK_MAX} more pull request(s) were not looked at: one run reads {LOOK_MAX}.")
+
+          notes_of = {}
+
+          def notes(number):
+              """This workflow's own comments on a pull request or a ticket."""
+              if number not in notes_of:
+                  found, _ = read_all(f"repos/{repo}/issues/{number}/comments", pages=10)
+                  notes_of[number] = [c for c in found if login(c) == BOT]
+              return notes_of[number]
+
+          def hold(pr, ticket, sha, why, tried=False):
+              """Not merged at this commit. Said once on the pull request. With tried, a call that
+              changes something failed: the comment then also keeps later runs from trying again."""
+              say(f"- PR #{pr} (ticket #{ticket}): not merged, {why}.")
+              mark = f"{FAILED if tried else HELD}{sha} -->"
+              if any((c.get("body") or "").startswith(mark) for c in notes(pr)):
+                  return
+              again = ("The merge step does not try again at this commit. To let it try once more, delete this comment."
+                       if tried else "The merge step looks again in its next run, and after every new commit.")
+              r = gh("-X", "POST", f"repos/{repo}/issues/{pr}/comments", payload={"body":
+                  f"{mark}\nTicket #{ticket} has the label {LABEL}, and this pull request was not merged by itself at this commit: {why}.\n\n"
+                  f"A person can merge it by hand. {again} "
+                  f"Said once for this commit, by code, with no AI agent: {run_url}"})
+              if r.returncode != 0:
+                  print(f"::warning::Could not write the comment on PR #{pr}: {r.stderr.strip()}")
+
+          READY = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}"
+          DRAFT = "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{isDraft}}}"
+          merged, updated, failed, unmarked = [], [], [], 0
+
+          for pull in pulls[:LOOK_MAX]:
+              pr = int(pull["number"])
+              n = int(lane.fullmatch(pull["head"]["ref"]).group(1))
+
+              # ---- the ticket: open, marked, and marked by the owner
+              ticket = read(f"repos/{repo}/issues/{n}")
+              if ticket is None or "pull_request" in ticket:
+                  say(f"- PR #{pr}: its branch names ticket #{n}, and there is no such ticket.")
+                  continue
+              if LABEL not in names(ticket):
+                  unmarked += 1
+                  continue
+              if ticket.get("state") != "open":
+                  say(f"- PR #{pr} (ticket #{n}): the ticket is closed.")
+                  continue
+              kept = sorted(names(ticket) & KEPT_OUT)
+              if kept:
+                  say(f"- PR #{pr} (ticket #{n}): not merged, the ticket has the label {', '.join(kept)}.")
+                  continue
+              if "needs-human" in names(pull):
+                  say(f"- PR #{pr} (ticket #{n}): not merged, it has the label needs-human.")
+                  continue
+
+              one = read(f"repos/{repo}/pulls/{pr}")
+              tries = 0
+              # GitHub works out "mergeable" a little after a push. Until then it is null.
+              while one is not None and one.get("state") == "open" and one.get("mergeable") is None and tries < 6:
+                  time.sleep(wait)
+                  one = read(f"repos/{repo}/pulls/{pr}")
+                  tries += 1
+              if one is None or one.get("state") != "open" or one.get("merged"):
+                  continue
+              sha = str((one.get("head") or {}).get("sha") or "")
+              if not re.fullmatch(r"[0-9a-f]{40}", sha) or str((one.get("head") or {}).get("ref") or "") != pull["head"]["ref"]:
+                  say(f"- PR #{pr} (ticket #{n}): it changed while it was read. The next run looks again.")
+                  continue
+              if any((c.get("body") or "").startswith(f"{FAILED}{sha} -->") for c in notes(pr)):
+                  say(f"- PR #{pr} (ticket #{n}): not tried again, an earlier try failed at this commit. Its comment on the pull request says why.")
+                  continue
+
+              events, whole = read_all(f"repos/{repo}/issues/{n}/events", pages=10)
+              if not whole:
+                  # The newest events were not read, and one of them could be someone else's label.
+                  hold(pr, n, sha, f"the ticket's history is too long to check who added {LABEL}")
+                  continue
+              added = [e for e in events if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == LABEL]
+              last = max(added, key=lambda e: str(e.get("created_at") or "")) if added else None
+              if last is None or login(last, "actor") != owner:
+                  hold(pr, n, sha, f"the label {LABEL} was not added by the repository owner ({owner}). Only the owner's label counts: "
+                                   "the owner takes it off and adds it again")
+                  continue
+
+              # ---- the checks on the newest commit: the same reading as the digest's "ready to merge"
+              checks, _ = read_all(f"repos/{repo}/commits/{sha}/check-runs", key="check_runs")
+              mine = [c for c in checks if c.get("name") == check_name and (c.get("app") or {}).get("slug") == review_app]
+              mine.sort(key=lambda c: (str(c.get("started_at") or ""), c.get("id") or 0))
+              review = None if not mine else ("running" if mine[-1].get("status") != "completed" else str(mine[-1].get("conclusion")))
+              runs = (read(f"repos/{repo}/actions/workflows/verify.yml/runs?head_sha={sha}&per_page=5") or {}).get("workflow_runs") or []
+              runs = [r for r in runs if r.get("head_sha") == sha]
+              verify = None if not runs else ("running" if runs[0].get("status") != "completed" else str(runs[0].get("conclusion")))
+              if verify != "success" or review != "success":
+                  say(f"- PR #{pr} (ticket #{n}): not yet. Verify: {plain(verify or 'has not run', 30)}, the review: {plain(review or 'none yet', 30)}.")
+                  continue
+              reviews, _ = read_all(f"repos/{repo}/pulls/{pr}/reviews")
+              verdicts = {}
+              for r in reviews:
+                  if (r.get("user") or {}).get("type") == "User" and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+                      verdicts[login(r)] = r.get("state")
+              if any(state == "CHANGES_REQUESTED" for state in verdicts.values()):
+                  say(f"- PR #{pr} (ticket #{n}): not merged, a person asked for changes.")
+                  continue
+              if one.get("mergeable") is False:
+                  say(f"- PR #{pr} (ticket #{n}): not merged, it conflicts with {base}.")
+                  continue
+              if one.get("mergeable") is not True:
+                  say(f"- PR #{pr} (ticket #{n}): GitHub has not said yet whether it conflicts. The next run looks again.")
+                  continue
+
+              # ---- the files: none that only a person merges
+              count = one.get("changed_files")
+              if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= FILES_MAX:
+                  hold(pr, n, sha, "it changes no file, or more files than can be checked")
+                  continue
+              files, _ = read_all(f"repos/{repo}/pulls/{pr}/files", pages=30)
+              if len(files) != count:
+                  hold(pr, n, sha, "the list of its changed files could not be read whole")
+                  continue
+              paths = set()
+              for f in files:
+                  for key in ("filename", "previous_filename"):
+                      if f.get(key):
+                          paths.add(str(f[key]))
+              guarded = sorted(p for p in paths if PROTECTED.match(p) or any(rule.fullmatch(p) for rule in protected)
+                               or any(p.lower() == never or p.lower().startswith(never + "/") for never in never_paths))
+              if guarded:
+                  shown = ", ".join(plain(p, 100) for p in guarded[:5]) + (f" and {len(guarded) - 5} more" if len(guarded) > 5 else "")
+                  hold(pr, n, sha, f"it changes files that only a person merges ({shown})")
+                  continue
+
+              # ---- everything holds. Is the day's limit used up?
+              if merged_today >= max_per_day:
+                  say(f"- PR #{pr} (ticket #{n}): ready, and the day's limit of {max_per_day} merge(s) is used up. Tomorrow's run takes it.")
+                  continue
+
+              # ---- the newest main branch must be in its branch
+              compared = read(f"repos/{repo}/compare/{urllib.parse.quote(base, safe='')}...{sha}")
+              behind = (compared or {}).get("behind_by")
+              if isinstance(behind, bool) or not isinstance(behind, int):
+                  say(f"- PR #{pr} (ticket #{n}): GitHub did not say how far its branch is behind {base}. The next run looks again.")
+                  continue
+              if behind > 0:
+                  if updated:
+                      say(f"- PR #{pr} (ticket #{n}): ready, and {base} moved. It waits its turn: one branch is brought up to date per run.")
+                      continue
+                  if sum(1 for c in notes(pr) if (c.get("body") or "").startswith(UPDATED)) >= UPDATE_MAX:
+                      hold(pr, n, sha, f"{base} moved again after its branch was brought up to date {UPDATE_MAX} times")
+                      continue
+                  r = gh("-X", "POST", f"repos/{repo}/issues/{pr}/comments", payload={"body":
+                      f"{UPDATED}\nTicket #{n} has the label {LABEL}, and {base} moved since this branch was checked. {base} is brought into "
+                      f"this branch now, and Verify and the review run again on the result. By code, with no AI agent: {run_url}"})
+                  if r.returncode != 0:
+                      print(f"::error::Could not write the comment on PR #{pr}, so its branch was not brought up to date: {r.stderr.strip()}")
+                      failed.append(pr)
+                      continue
+                  note = json.loads(r.stdout or "{}")
+                  r = gh("-X", "PUT", f"repos/{repo}/pulls/{pr}/update-branch", payload={"expected_head_sha": sha}, as_agent=True)
+                  if r.returncode != 0:
+                      if note.get("id"):
+                          gh("-X", "DELETE", f"repos/{repo}/issues/comments/{note['id']}")
+                      hold(pr, n, sha, f"its branch could not be brought up to date with {base} (GitHub said: {plain(r.stderr)})", tried=True)
+                      continue
+                  updated.append(pr)
+                  say(f"- PR #{pr} (ticket #{n}): ready, and {base} moved. {base} was brought into its branch, and the checks run again.")
+                  continue
+
+              # ---- merge. The comment first: it is the record that counts toward the day's limit.
+              r = gh("-X", "POST", f"repos/{repo}/issues/{n}/comments", payload={"body":
+                  f"{MERGING}pr={pr} -->\nPull request #{pr} is being merged by itself at commit `{sha[:7]}`: this ticket has the label {LABEL}. "
+                  f"By code, with no AI agent: {run_url}"})
+              if r.returncode != 0:
+                  print(f"::error::Could not write the comment on ticket #{n}, so PR #{pr} was not merged: {r.stderr.strip()}")
+                  failed.append(pr)
+                  continue
+              note = json.loads(r.stdout or "{}")
+
+              def take_back():
+                  # Without a merge the record would be wrong, and it would use up the day's limit.
+                  if note.get("id"):
+                      gh("-X", "DELETE", f"repos/{repo}/issues/comments/{note['id']}")
+
+              was_draft = one.get("draft") is True
+              if was_draft:
+                  ok, said = graphql(READY, one.get("node_id") or "")
+                  if not ok:
+                      take_back()
+                      hold(pr, n, sha, f"it could not be marked ready (GitHub said: {plain(said)})", tried=True)
+                      continue
+              answer, said = {}, ""
+              for attempt in range(MERGE_TRIES):
+                  r = gh("-X", "PUT", f"repos/{repo}/pulls/{pr}/merge", payload={"sha": sha, "merge_method": "squash"}, as_agent=True)
+                  try:
+                      answer = json.loads(r.stdout or "{}")
+                  except ValueError:
+                      answer = {}
+                  answer = answer if isinstance(answer, dict) else {}
+                  if r.returncode == 0 and answer.get("merged") is True:
+                      break
+                  said = r.stderr or answer.get("message") or "no reason given"
+                  # The answer can be lost on its way. The pull request itself says whether this commit went in.
+                  after = read(f"repos/{repo}/pulls/{pr}") or {}
+                  if after.get("merged") is True and str((after.get("head") or {}).get("sha") or "") == sha:
+                      answer = {"merged": True, "sha": after.get("merge_commit_sha")}
+                      break
+                  answer = {}
+                  # A commit that changed is final. Anything else can be GitHub still working out a
+                  # pull request that was a draft a moment ago, so it is asked again.
+                  if "HTTP 409" in said or attempt == MERGE_TRIES - 1:
+                      break
+                  time.sleep(wait)
+              if answer.get("merged") is not True:
+                  take_back()
+                  # The fix loop works on drafts only, so a pull request that was not merged goes back to draft.
+                  back = ""
+                  if was_draft:
+                      ok, _ = graphql(DRAFT, one.get("node_id") or "")
+                      back = "" if ok else ". It is no longer a draft: the fix loop does not see it until it is a draft again"
+                  hold(pr, n, sha, f"GitHub refused the merge (it said: {plain(said)}){back}", tried=True)
+                  continue
+              merged_today += 1
+              merged.append(pr)
+              commit = str(answer.get("sha") or "")
+              commit = commit if re.fullmatch(r"[0-9a-f]{40}", commit) else ""
+              say(f"- PR #{pr} (ticket #{n}): merged into {base}" + (f" as {commit[:7]}." if commit else "."))
+
+              # A "Closes #N" in the pull request closes the ticket, and that starts the tickets that waited for it.
+              time.sleep(wait)
+              after = read(f"repos/{repo}/issues/{n}") or {}
+              still_open = ("" if after.get("state") == "closed" else
+                            f"\n\nThis ticket did not close with the merge. Close it by hand: the tickets that wait for it start only then.")
+              went_in = (f" as commit [`{commit[:7]}`]({server}/{repo}/commit/{commit})" if commit else "")
+              undo = (f"or run `git revert {commit[:7]}` and push" if commit else "or revert its commit")
+              r = gh("-X", "PATCH", f"repos/{repo}/issues/comments/{note.get('id')}", payload={"body":
+                  f"{MERGED}pr={pr} sha={commit or 'unknown'} -->\nMerged by itself: pull request #{pr} went into `{base}`{went_in}. "
+                  f"Verify and the review were green on its last commit `{sha[:7]}`, and this ticket has the label {LABEL} from the repository owner.\n\n"
+                  f"To undo it: open pull request #{pr} and press **Revert**, {undo}.{still_open}\n\n"
+                  f"Merged by code, with no AI agent: {run_url}"})
+              if r.returncode != 0:
+                  print(f"::warning::PR #{pr} is merged, and the comment on ticket #{n} could not be completed: {r.stderr.strip()}")
+
+          if unmarked:
+              say(f"{unmarked} open pull request(s) of the agent lanes wait for a person: their ticket does not have the label {LABEL}.")
+          if not pulls:
+              say("No open pull request of the agent lanes.")
+          say(f"Merged: {len(merged)}. Brought up to date: {len(updated)}. Merged today (UTC), with these: {merged_today} of {max_per_day}.")
+          if failed:
+              sys.exit(1)
+          PY
