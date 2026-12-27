@@ -49,7 +49,7 @@
       "dotnet test",
       "dotnet format DigitalWallet.slnx --verify-no-changes"
     ],
-    "fix": { "reviewApp": "omar-debate-review", "check": "debate-review", "maxRounds": 2, "branches": ["cloud/"], "onVerifyFailure": true, "onConflict": true }
+    "fix": { "reviewApp": "omar-debate-review", "check": "debate-review", "maxRounds": 2, "branches": ["cloud/", "box/"], "onVerifyFailure": true, "onConflict": true }
   },
   "services": {
     "postgres": {

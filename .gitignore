@@ -15,3 +15,6 @@ TestResults/
 
 # workflow kit: gate reports and install notes
 artifacts/
+
+# The Box lane's local files (token file, worktrees). Never commit them: this repository is public.
+.sandcastle/
