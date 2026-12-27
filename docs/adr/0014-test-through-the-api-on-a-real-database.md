@@ -32,9 +32,9 @@ A generator produces random mixes of Top-ups, Transfers, Withdrawals, Funding So
 
 ## Where the test database comes from
 
-Database tests take their PostgreSQL from a connection string in the environment when one is given: a CI service container, or a database the Box lane provides. They start their own container only when none is given. The tests therefore run the same way on a developer PC, in GitHub Actions, and inside the agent's Docker box.
+Database tests take their PostgreSQL from a connection string in the environment when one is given: a CI service container, or the Compose PostgreSQL on a developer PC. They start their own container only when none is given. The tests therefore run the same way on a developer PC and in GitHub Actions.
 
-Whether the Box lane will provide a database is not yet decided; see the open point in ADR 0015.
+The agent's Docker box gets no database (ADR 0015). The box runs the unit tests, and the gate that runs outside the box at the end of a Box run runs the database tests against the Compose PostgreSQL.
 
 Tests still run the migrations as the owner role and connect as the restricted role (ADR 0013), wherever the database came from.
 
