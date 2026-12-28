@@ -28,7 +28,9 @@ The code is one deployable app divided into a few projects, with the divisions p
 
 ## Sensitive areas
 
-`Wallet.Money`, `Wallet.Accounts`, and `Wallet.Database` (migrations) are sensitive areas: a mistake in them can break a money guarantee, sign-in security, or the database's own protections. A ticket that changes any of them uses the Pair lane, built with the developer watching. The Box and Cloud lanes never take such a ticket on their own. `AGENTS.md` carries the same rule so every agent sees it.
+`Wallet.Money`, `Wallet.Accounts`, and `Wallet.Database` (migrations) are sensitive areas: a mistake in them can break a money guarantee, sign-in security, or the database's own protections. The Box lane may build a ticket that changes any of them on its own, and a person must review and merge each such pull request. The Pair lane may take one too. The Cloud lane never takes one on its own. `AGENTS.md` carries the same rule so every agent sees it.
+
+Changed on 2026-12-28. Before that, such a ticket had to be built in the Pair lane with the developer watching. The control is now at the merge instead of the build: the three projects are listed under `autoMerge.neverPaths` in `scripts/gate.config.json`, so the merge step never merges a change to them by itself, and no sensitive code reaches `main` without a person. They must stay on that list for this rule to hold.
 
 ## Considered Options
 
@@ -38,4 +40,4 @@ The code is one deployable app divided into a few projects, with the divisions p
 ## Consequences
 
 - There are more projects to build than a single web project, and the boundaries need architecture tests to stay honest.
-- A ticket that touches a sensitive area cannot be handed off unattended, which slows it down on purpose.
+- A ticket that touches a sensitive area can be built unattended in the Box lane, but it waits for a person to review and merge it, which slows it down on purpose.
