@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Wallet.Accounts;
 
 namespace Wallet.Database;
 
@@ -8,6 +9,8 @@ namespace Wallet.Database;
 public sealed class WalletDbContext(DbContextOptions<WalletDbContext> options) : DbContext(options)
 {
     public DbSet<CompatibilityProbe> CompatibilityProbes => Set<CompatibilityProbe>();
+
+    public DbSet<Account> Accounts => Set<Account>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -26,5 +29,8 @@ public sealed class WalletDbContext(DbContextOptions<WalletDbContext> options) :
             // Its check constraint is explicit SQL in the migration (ADR 0013).
             probe.Property(p => p.NonNegativeValue).HasColumnName("non_negative_value");
         });
+
+        // The same mapping AccountsDbContext uses, so the two agree (ADR 0013).
+        modelBuilder.ApplyConfiguration(new AccountMapping());
     }
 }
