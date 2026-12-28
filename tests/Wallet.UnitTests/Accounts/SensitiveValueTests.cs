@@ -108,9 +108,36 @@ public sealed class SensitiveValueTests
     }
 
     [Fact]
-    public void Reading_a_value_back_from_JSON_is_refused()
+    public void Reading_a_value_from_JSON_gives_the_real_value_and_still_prints_redacted()
     {
-        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<SensitiveValue>($"\"{Marker}\""));
+        var secret = JsonSerializer.Deserialize<SensitiveValue>($"\"{Marker}\"");
+
+        Assert.NotNull(secret);
+        Assert.Equal(Marker, secret.Reveal());
+        Assert.Equal(Redacted, secret.ToString());
+        Assert.Equal($"\"{Redacted}\"", JsonSerializer.Serialize(secret));
+    }
+
+    [Fact]
+    public void Reading_an_object_that_holds_the_value_gives_the_real_value()
+    {
+        var attempt = JsonSerializer.Deserialize<SignInAttempt>(
+            $$"""{"HolderId":"holder-1","Password":"{{Marker}}"}""");
+
+        Assert.NotNull(attempt);
+        Assert.Equal(Marker, attempt.Password.Reveal());
+    }
+
+    [Theory]
+    [InlineData("73519")]
+    [InlineData("true")]
+    [InlineData("[\"73519\"]")]
+    [InlineData("{\"value\":\"73519\"}")]
+    public void Reading_JSON_that_is_not_text_is_refused_without_revealing_it(string json)
+    {
+        var error = Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<SensitiveValue>(json));
+
+        Assert.DoesNotContain("73519", error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -120,6 +147,18 @@ public sealed class SensitiveValueTests
 
         Assert.NotNull(display);
         Assert.Equal(Redacted, display.Value);
+    }
+
+    [Fact]
+    public void The_debugger_does_not_list_the_value_when_expanded()
+    {
+        var fields = typeof(SensitiveValue).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+        Assert.NotEmpty(fields);
+        Assert.All(fields, field => Assert.Equal(
+            DebuggerBrowsableState.Never,
+            field.GetCustomAttribute<DebuggerBrowsableAttribute>()?.State));
+        Assert.Empty(typeof(SensitiveValue).GetProperties(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public));
     }
 
     [Fact]

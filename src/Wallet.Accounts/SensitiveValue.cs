@@ -20,6 +20,8 @@ public sealed class SensitiveValue
     /// <summary>The text shown wherever a sensitive value is printed (ADR 0017).</summary>
     public const string Redacted = "[redacted]";
 
+    // DebuggerDisplay covers only the summary line; this keeps the expanded view from listing it.
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     private readonly string value;
 
     public SensitiveValue(string value)
@@ -35,13 +37,15 @@ public sealed class SensitiveValue
     public override string ToString() => Redacted;
 
     /// <summary>
-    /// Writes <c>[redacted]</c> in place of the value. Reading one back is refused, since the
-    /// real value was never written.
+    /// Writes <c>[redacted]</c> in place of the value. Reads text as the real value, so a
+    /// request can carry one, such as a password at sign-up.
     /// </summary>
     private sealed class SensitiveValueJsonConverter : JsonConverter<SensitiveValue>
     {
         public override SensitiveValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-            throw new JsonException("A sensitive value is written as [redacted] and cannot be read back.");
+            reader.TokenType == JsonTokenType.String
+                ? new SensitiveValue(reader.GetString()!)
+                : throw new JsonException("A sensitive value must be text.");
 
         public override void Write(Utf8JsonWriter writer, SensitiveValue value, JsonSerializerOptions options) =>
             writer.WriteStringValue(Redacted);
