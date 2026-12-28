@@ -68,6 +68,7 @@ public sealed class HealthEndpointTests(MigratedDatabase database) : IClassFixtu
         var builder = WalletApi.CreateBuilder([$"--{WalletApi.PortSetting}=5098"]);
         // Inside the test process, on a free loopback port, so no fixed port can clash.
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        TestKeysFolder.GiveTo(builder);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [AccountsDatabase.AppConnectionSetting] = database.AppConnectionString,
