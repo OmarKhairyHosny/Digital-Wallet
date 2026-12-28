@@ -16,7 +16,7 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228165109_CreateAccount";
+    public override string LastMigrationId => "20261228200425_AddAccountPasswordHash";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -48,6 +48,10 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("kind");
+
+                b.Property<string>("PasswordHash")
+                    .HasColumnType("text")
+                    .HasColumnName("password_hash");
 
                 b.Property<string>("UserName")
                     .IsRequired()
