@@ -14,4 +14,9 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The account mapping, so the migrations build the table Wallet.Accounts reads (ADR 0013). -->
+    <ProjectReference Include="..\Wallet.Accounts\Wallet.Accounts.csproj" />
+  </ItemGroup>
+
 </Project>

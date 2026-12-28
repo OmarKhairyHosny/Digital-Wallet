@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Wallet.Accounts;
 using Wallet.Admin;
 using Wallet.Database;
 
@@ -51,6 +52,17 @@ public sealed class MigratedDatabase : IAsyncLifetime
     /// <summary>A context for the EF Core side of the split in ADR 0013, as the restricted role.</summary>
     public WalletDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<WalletDbContext>().UseNpgsql(AppConnectionString).Options);
+
+    /// <summary>The context the running app reads and writes accounts with, as the restricted role.</summary>
+    public AccountsDbContext CreateAccountsContext() =>
+        new(new DbContextOptionsBuilder<AccountsDbContext>().UseNpgsql(AppConnectionString).Options);
+
+    /// <summary>
+    /// An open connection as the owner role, the role that migrates, for checking that a
+    /// protection holds even for the owner (ADR 0013). The running app never connects so.
+    /// </summary>
+    public ValueTask<NpgsqlConnection> OpenOwnerConnectionAsync(CancellationToken cancellationToken) =>
+        _database.OpenConnectionAsync(cancellationToken);
 
     /// <summary>
     /// An open connection for the hand-written SQL side of the split in ADR 0013, as the

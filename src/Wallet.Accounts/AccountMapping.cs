@@ -1,0 +1,67 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Wallet.Accounts;
+
+/// <summary>
+/// How <see cref="Account"/> maps to the <c>account</c> table. <see cref="AccountsDbContext"/>
+/// reads and writes with it, and the model in <c>Wallet.Database</c> builds its migrations
+/// from it, so the two cannot drift apart. The checks, the fixed kind and the permissions
+/// are explicit SQL in the migration (ADR 0013).
+/// </summary>
+public sealed class AccountMapping : IEntityTypeConfiguration<Account>
+{
+    public const string Table = "account";
+
+    public void Configure(EntityTypeBuilder<Account> account)
+    {
+        account.ToTable(Table);
+
+        account.HasKey(a => a.Id).HasName("pk_account");
+        account.Property(a => a.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+
+        account.Property(a => a.Kind)
+            .HasColumnName("kind")
+            .HasConversion(kind => ToColumn(kind), value => FromColumn(value))
+            .IsRequired();
+
+        // Stored in lowercase, which a check constraint holds, so a unique index on the
+        // column is unique in any mix of capitals, across Holders and Operators (ADR 0011).
+        account.Property(a => a.UserName).HasColumnName("user_name").IsRequired();
+        account.HasIndex(a => a.UserName).IsUnique().HasDatabaseName("ux_account_user_name");
+
+        account.Property(a => a.DisplayName).HasColumnName("display_name");
+        account.Property(a => a.CreatedAt).HasColumnName("created_at");
+
+        // Sign-up collects no email address and no phone number, so there are no columns
+        // for them (BRD 3.1). The rest of Identity's columns arrive with the tickets that
+        // use them: passwords, authenticator apps, lockout and sign-in.
+        account.Ignore(a => a.NormalizedUserName);
+        account.Ignore(a => a.Email);
+        account.Ignore(a => a.NormalizedEmail);
+        account.Ignore(a => a.EmailConfirmed);
+        account.Ignore(a => a.PhoneNumber);
+        account.Ignore(a => a.PhoneNumberConfirmed);
+        account.Ignore(a => a.PasswordHash);
+        account.Ignore(a => a.SecurityStamp);
+        account.Ignore(a => a.ConcurrencyStamp);
+        account.Ignore(a => a.TwoFactorEnabled);
+        account.Ignore(a => a.LockoutEnd);
+        account.Ignore(a => a.LockoutEnabled);
+        account.Ignore(a => a.AccessFailedCount);
+    }
+
+    private static string ToColumn(AccountKind kind) => kind switch
+    {
+        AccountKind.Holder => "holder",
+        AccountKind.Operator => "operator",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "An account is a Holder or an Operator."),
+    };
+
+    private static AccountKind FromColumn(string value) => value switch
+    {
+        "holder" => AccountKind.Holder,
+        "operator" => AccountKind.Operator,
+        _ => throw new InvalidOperationException($"The database holds an account kind it should refuse: {value}."),
+    };
+}
