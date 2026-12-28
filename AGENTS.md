@@ -31,7 +31,7 @@ Ports: the wallet listens on **5098** (`WALLET_PORT`) and the Funding Source sim
 
 ## Sensitive areas
 
-`Wallet.Money`, `Wallet.Accounts`, and `Wallet.Database` (migrations) are sensitive. A ticket that changes any of them runs in the Pair lane, built with the developer watching. The Box and Cloud lanes take such a ticket only alongside the Pair lane, never on their own. Why: `docs/adr/0016-projects-split-along-what-must-be-kept-apart.md`.
+`Wallet.Money`, `Wallet.Accounts`, and `Wallet.Database` (migrations) are sensitive. The Box lane may build a ticket that changes any of them on its own, and a person must review and merge each such pull request. The Pair lane may take one too. The Cloud lane never takes one on its own. Why: `docs/adr/0016-projects-split-along-what-must-be-kept-apart.md`.
 
 <!-- kit:begin (managed by the workflow kit; edit outside this block) -->
 ## Rules
