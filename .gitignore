@@ -18,3 +18,6 @@ artifacts/
 
 # The Box lane's local files (token file, worktrees). Never commit them: this repository is public.
 .sandcastle/
+
+# Data Protection keys (ADR 0015). Never commit them.
+.keys/
