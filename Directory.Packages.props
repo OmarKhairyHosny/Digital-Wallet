@@ -14,6 +14,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- ASP.NET Core Identity: passwords, authenticator apps, and its EF Core storage (ADRs 0010, 0013). -->
+    <PackageVersion Include="Microsoft.Extensions.Identity.Stores" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Design-time support for migrations. Keep it at the dotnet-ef version in
          dotnet-tools.json, which a tool manifest has to hold for itself. -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
