@@ -8,6 +8,8 @@
   <ItemGroup>
     <!-- Accounts talk to the database through EF Core (ADR 0013). -->
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <!-- The account builds on Identity's user type, so later tickets can use Identity as shipped (ADR 0013). -->
+    <PackageReference Include="Microsoft.Extensions.Identity.Stores" />
   </ItemGroup>
 
   <ItemGroup>
