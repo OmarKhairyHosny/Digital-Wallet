@@ -33,6 +33,9 @@ public static class WalletApi
 
         builder.Services.AddProblemDetails();
 
+        // The Holder and Operator areas, and deny by default (ADR 0011).
+        Areas.AddAreas(builder.Services);
+
         // One JSON object per entry on the console, each carrying the request's trace ID,
         // which is its correlation ID (ADR 0017). The framework's own per-request entries
         // are left out: RequestLogging writes the one entry a request gets.
@@ -50,11 +53,15 @@ public static class WalletApi
         var app = builder.Build();
 
         app.UseMiddleware<RequestLogging>();
+        app.UseAuthentication();
+        app.UseAuthorization();
 
         var v1 = app.MapGroup(PathBase);
 
-        // Outside the Holder and Operator areas: it needs no session (ADR 0011).
-        v1.MapGet(HealthEndpoint.Path, HealthEndpoint.AnswerAsync);
+        // Outside the Holder and Operator areas, explicitly marked: it needs no session (ADR 0011).
+        v1.MapGet(HealthEndpoint.Path, HealthEndpoint.AnswerAsync).MarkOutsideTheAreas();
+
+        // Every other endpoint goes in v1.MapHolderArea() or v1.MapOperatorArea() (Areas).
 
         return app;
     }
