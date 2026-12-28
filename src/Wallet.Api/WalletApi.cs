@@ -31,7 +31,8 @@ public static class WalletApi
         // Starting against a database that has not been migrated fails (ADR 0013).
         builder.Services.AddHostedService<DatabaseMigratedCheck>();
 
-        builder.Services.AddProblemDetails();
+        // Every error answer in one shape, carrying the correlation ID (Problems).
+        Problems.AddProblems(builder.Services);
 
         // The Holder and Operator areas, and deny by default (ADR 0011).
         Areas.AddAreas(builder.Services);
@@ -53,6 +54,7 @@ public static class WalletApi
         var app = builder.Build();
 
         app.UseMiddleware<RequestLogging>();
+        Problems.UseProblems(app);
         app.UseAuthentication();
         app.UseAuthorization();
 
