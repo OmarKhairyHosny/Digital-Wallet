@@ -30,6 +30,7 @@ public sealed class UnmigratedStartTests(FreshDatabase database, AdminMigratedDa
 
         var builder = WalletApi.CreateBuilder([$"--{WalletApi.PortSetting}=5098"]);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        TestKeysFolder.GiveTo(builder);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [AccountsDatabase.AppConnectionSetting] = database.AppConnectionString,

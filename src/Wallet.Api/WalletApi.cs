@@ -28,6 +28,10 @@ public static class WalletApi
         // or the database (ADR 0014).
         builder.Services.AddSingleton(TimeProvider.System);
 
+        // Data Protection keys kept in the folder its setting names (ADR 0010). Registered
+        // first, so a missing keys setting is named before the database is reached.
+        DataProtectionKeys.AddDataProtectionKeys(builder.Services);
+
         // Starting against a database that has not been migrated fails (ADR 0013).
         builder.Services.AddHostedService<DatabaseMigratedCheck>();
 

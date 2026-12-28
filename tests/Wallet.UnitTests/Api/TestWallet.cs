@@ -21,6 +21,7 @@ internal static class TestWallet
     {
         var builder = WalletApi.CreateBuilder(["--WALLET_PORT=5098"]);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        TestKeysFolder.GiveTo(builder);
         var migratedCheck = builder.Services.Single(service =>
             service.ServiceType == typeof(IHostedService) &&
             service.ImplementationType?.Name == "DatabaseMigratedCheck");

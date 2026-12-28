@@ -55,6 +55,7 @@ public sealed class WalletHostTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var builder = WalletApi.CreateBuilder([$"--{PortSetting}=5098"]);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        TestKeysFolder.GiveTo(builder);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [AppConnectionSetting] = "",
