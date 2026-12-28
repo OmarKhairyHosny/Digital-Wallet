@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wallet.Accounts;
 
 namespace Wallet.Api;
@@ -33,8 +34,8 @@ internal static class AccountsIdentity
 
         services.AddIdentityCore<Account>(options =>
             {
-                // Decision 11: 12 to 128 characters and no required character types. Password
-                // checks the upper limit, which Identity has none of.
+                // Decision 11: 12 to 128 characters and no required character types. These
+                // options are not checked: PasswordRuleValidator replaces Identity's validator.
                 options.Password.RequiredLength = Password.MinimumLength;
                 options.Password.RequiredUniqueChars = 1;
                 options.Password.RequireDigit = false;
@@ -48,7 +49,28 @@ internal static class AccountsIdentity
             })
             .AddUserStore<AccountStore>();
 
+        // Identity's own validator refuses a password of only white space, which decision 11
+        // allows, so the one rule in Password is the only check.
+        services.RemoveAll<IPasswordValidator<Account>>();
+        services.AddScoped<IPasswordValidator<Account>, PasswordRuleValidator>();
+
         services.AddSingleton<ILookupNormalizer, UsernameNormalizer>();
         services.AddScoped<HolderSignUp>();
     }
+}
+
+/// <summary>
+/// Identity's password check, made the rule in <see cref="Password"/> (decision 11): 12 to 128
+/// characters and no required character types, so a password of only spaces is allowed.
+/// </summary>
+internal sealed class PasswordRuleValidator : IPasswordValidator<Account>
+{
+    public Task<IdentityResult> ValidateAsync(UserManager<Account> manager, Account user, string? password) =>
+        Task.FromResult(Password.IsValid(password is null ? null : new SensitiveValue(password))
+            ? IdentityResult.Success
+            : IdentityResult.Failed(new IdentityError
+            {
+                Code = "PasswordInvalid",
+                Description = $"A password has {Password.MinimumLength} to {Password.MaximumLength} characters.",
+            }));
 }

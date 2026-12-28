@@ -125,6 +125,18 @@ public sealed class SignUpTests(MigratedDatabase database) : IClassFixture<Migra
     }
 
     [Fact]
+    public async Task A_password_of_only_spaces_is_accepted_as_the_rule_has_no_required_character_types()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var app = await StartAsync(cancellationToken);
+        using var client = ClientFor(app);
+
+        using var response = await SignUpAsync(client, NewName(), "Omar", new string(' ', Password.MinimumLength), cancellationToken);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
     public async Task A_name_that_differs_only_in_capitals_is_taken()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
