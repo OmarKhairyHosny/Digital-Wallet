@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Wallet.Api;
 
@@ -24,7 +25,7 @@ public sealed class AreaRulesTests
 
         Assert.NotEmpty(endpoints);
         Assert.All(endpoints, endpoint => Assert.True(
-            Rules(endpoint).Count == 1,
+            HasExactlyOneAreaRule(endpoint),
             $"{Name(endpoint)} has [{string.Join(", ", Rules(endpoint))}]; it needs exactly one of " +
             $"{Areas.HolderRule}, {Areas.OperatorRule}, {nameof(OutsideTheAreas)}."));
     }
@@ -42,6 +43,63 @@ public sealed class AreaRulesTests
         Assert.Equal(ExpectedOutsideTheAreas, outside);
     }
 
+    public static TheoryData<string> EndpointsWithTheWrongRule =>
+    [
+        "framework allow anonymous",
+        "authorize without a named rule",
+        "another named rule",
+        "a policy object",
+        "holder rule and outside mark",
+        "holder rule twice",
+    ];
+
+    [Theory]
+    [MemberData(nameof(EndpointsWithTheWrongRule))]
+    public async Task The_check_refuses_an_endpoint_without_exactly_one_area_rule(string kind)
+    {
+        await using var app = WalletApi.Build(TestWallet.CreateBuilder());
+        const string path = "/test-only/wrong-rule";
+        var endpoint = app.MapGet(path, () => "x");
+        _ = kind switch
+        {
+            "framework allow anonymous" => endpoint.AllowAnonymous(),
+            "authorize without a named rule" => endpoint.RequireAuthorization(),
+            "another named rule" => endpoint.RequireAuthorization("Some other rule"),
+            "a policy object" => endpoint.RequireAuthorization(
+                new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build()),
+            "holder rule and outside mark" => endpoint.RequireAuthorization(Areas.HolderRule).MarkOutsideTheAreas(),
+            "holder rule twice" => endpoint.RequireAuthorization(Areas.HolderRule).RequireAuthorization(Areas.HolderRule),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+        var mapped = EndpointsOf(app).Single(e => e.RoutePattern.RawText == path);
+
+        Assert.False(HasExactlyOneAreaRule(mapped), $"{kind}: [{string.Join(", ", Rules(mapped))}]");
+    }
+
+    [Theory]
+    [InlineData(Areas.HolderRule)]
+    [InlineData(Areas.OperatorRule)]
+    [InlineData(nameof(OutsideTheAreas))]
+    public async Task The_check_accepts_an_endpoint_with_exactly_one_area_rule(string rule)
+    {
+        await using var app = WalletApi.Build(TestWallet.CreateBuilder());
+        const string path = "/test-only/right-rule";
+        var endpoint = app.MapGet(path, () => "x");
+        _ = rule == nameof(OutsideTheAreas) ? endpoint.MarkOutsideTheAreas() : endpoint.RequireAuthorization(rule);
+
+        var mapped = EndpointsOf(app).Single(e => e.RoutePattern.RawText == path);
+
+        Assert.True(HasExactlyOneAreaRule(mapped), $"{rule}: [{string.Join(", ", Rules(mapped))}]");
+    }
+
+    private static readonly string[] AreaRules = [Areas.HolderRule, Areas.OperatorRule, nameof(OutsideTheAreas)];
+
+    // Exactly one rule, and that rule is one of the three: a bare RequireAuthorization(),
+    // another named rule, a policy object, or the framework's AllowAnonymous() all fail.
+    private static bool HasExactlyOneAreaRule(RouteEndpoint endpoint) =>
+        Rules(endpoint) is [var rule] && AreaRules.Contains(rule, StringComparer.Ordinal);
+
     private static List<RouteEndpoint> EndpointsOf(IEndpointRouteBuilder app) =>
         [.. app.DataSources.SelectMany(source => source.Endpoints).Cast<RouteEndpoint>()];
 
@@ -52,6 +110,8 @@ public sealed class AreaRulesTests
             .ToList();
         rules.AddRange(endpoint.Metadata.GetOrderedMetadata<IAllowAnonymous>()
             .Select(mark => mark is OutsideTheAreas ? nameof(OutsideTheAreas) : mark.GetType().Name));
+        rules.AddRange(endpoint.Metadata.GetOrderedMetadata<AuthorizationPolicy>()
+            .Select(_ => "(a policy object)"));
         return rules;
     }
 
