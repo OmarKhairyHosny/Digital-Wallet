@@ -14,9 +14,12 @@ internal sealed partial class RequestLogging(RequestDelegate next, TimeProvider 
     /// <summary>The response header that carries the correlation ID.</summary>
     public const string CorrelationIdHeader = "X-Correlation-Id";
 
+    private static readonly object CorrelationIdKey = new();
+
     public async Task InvokeAsync(HttpContext context)
     {
         var correlationId = CorrelationId(context);
+        context.Items[CorrelationIdKey] = correlationId;
         context.Response.OnStarting(() =>
         {
             context.Response.Headers[CorrelationIdHeader] = correlationId;
@@ -39,6 +42,15 @@ internal sealed partial class RequestLogging(RequestDelegate next, TimeProvider 
                 clock.GetElapsedTime(started).TotalMilliseconds);
         }
     }
+
+    /// <summary>
+    /// The request's correlation ID: the same value as the <see cref="CorrelationIdHeader"/>
+    /// response header.
+    /// </summary>
+    public static string CorrelationIdOf(HttpContext context) =>
+        context.Items.TryGetValue(CorrelationIdKey, out var value) && value is string correlationId
+            ? correlationId
+            : CorrelationId(context);
 
     private static string CorrelationId(HttpContext context) =>
         Activity.Current?.TraceId.ToHexString() ?? context.TraceIdentifier;
