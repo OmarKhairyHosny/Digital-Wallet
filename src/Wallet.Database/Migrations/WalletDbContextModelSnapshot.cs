@@ -16,7 +16,7 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228193546_CreateSession";
+    public override string LastMigrationId => "20261229181429_AddOperatorPasswordAndRemoval";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -48,6 +48,22 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("kind");
+
+                b.Property<bool>("MustChangePassword")
+                    .HasColumnType("boolean")
+                    .HasColumnName("must_change_password");
+
+                b.Property<DateTimeOffset?>("PasswordExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("password_expires_at");
+
+                b.Property<string>("PasswordHash")
+                    .HasColumnType("text")
+                    .HasColumnName("password_hash");
+
+                b.Property<DateTimeOffset?>("RemovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("removed_at");
 
                 b.Property<string>("UserName")
                     .IsRequired()

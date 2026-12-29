@@ -24,6 +24,33 @@ public sealed class Account : IdentityUser<long>
     /// <summary>When the account was created, by the app's clock (ADR 0014).</summary>
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// When the password in <see cref="IdentityUser{TKey}.PasswordHash"/> stops being valid,
+    /// by the app's clock. Null when it does not end, or when there is no password.
+    /// </summary>
+    public DateTimeOffset? PasswordExpiresAt { get; private set; }
+
+    /// <summary>
+    /// Whether the password must be changed at the next sign-in. An Operator's one-time
+    /// password must be; until it is, the Operator has not finished the first sign-in.
+    /// </summary>
+    public bool MustChangePassword { get; private set; }
+
+    /// <summary>
+    /// When an Operator was removed, by the app's clock, or null. A removed account never
+    /// signs in again and the database refuses its sessions; its row and its name stay.
+    /// </summary>
+    public DateTimeOffset? RemovedAt { get; private set; }
+
+    /// <summary>Whether the account has been removed.</summary>
+    public bool IsRemoved => RemovedAt is not null;
+
+    /// <summary>
+    /// Whether the account is an Operator still waiting to finish the first sign-in: it is
+    /// not removed and its one-time password has not been changed yet.
+    /// </summary>
+    public bool IsOperatorBeforeFirstSignIn => Kind == AccountKind.Operator && !IsRemoved && MustChangePassword;
+
     /// <exception cref="ArgumentException">The Username or the Display Name breaks its rule.</exception>
     public static Account CreateHolder(string username, string displayName, TimeProvider clock)
     {
@@ -54,6 +81,30 @@ public sealed class Account : IdentityUser<long>
             UserName = NormalizedOrThrow(signInName, nameof(signInName)),
             CreatedAt = clock.GetUtcNow(),
         };
+    }
+
+    /// <summary>
+    /// Gives the account a one-time password that ends at <paramref name="expiresAt"/> and
+    /// must be changed at the next sign-in. Only its hash is kept; any password before it
+    /// stops matching.
+    /// </summary>
+    internal void SetOneTimePassword(string passwordHash, DateTimeOffset expiresAt)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(passwordHash);
+        PasswordHash = passwordHash;
+        PasswordExpiresAt = expiresAt;
+        MustChangePassword = true;
+    }
+
+    /// <summary>
+    /// Marks the account as removed and drops its password, so it can never sign in again.
+    /// </summary>
+    internal void MarkRemoved(DateTimeOffset now)
+    {
+        RemovedAt = now;
+        PasswordHash = null;
+        PasswordExpiresAt = null;
+        MustChangePassword = false;
     }
 
     private static string NormalizedOrThrow(string name, string parameterName) =>

@@ -33,16 +33,23 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Property(a => a.DisplayName).HasColumnName("display_name");
         account.Property(a => a.CreatedAt).HasColumnName("created_at");
 
+        // Only a hash made by Identity's password hasher, never the password (ADR 0010).
+        account.Property(a => a.PasswordHash).HasColumnName("password_hash");
+        account.Property(a => a.PasswordExpiresAt).HasColumnName("password_expires_at");
+        account.Property(a => a.MustChangePassword).HasColumnName("must_change_password");
+        account.Property(a => a.RemovedAt).HasColumnName("removed_at");
+        account.Ignore(a => a.IsRemoved);
+        account.Ignore(a => a.IsOperatorBeforeFirstSignIn);
+
         // Sign-up collects no email address and no phone number, so there are no columns
         // for them (BRD 3.1). The rest of Identity's columns arrive with the tickets that
-        // use them: passwords, authenticator apps, lockout and sign-in.
+        // use them: authenticator apps, lockout and sign-in.
         account.Ignore(a => a.NormalizedUserName);
         account.Ignore(a => a.Email);
         account.Ignore(a => a.NormalizedEmail);
         account.Ignore(a => a.EmailConfirmed);
         account.Ignore(a => a.PhoneNumber);
         account.Ignore(a => a.PhoneNumberConfirmed);
-        account.Ignore(a => a.PasswordHash);
         account.Ignore(a => a.SecurityStamp);
         account.Ignore(a => a.ConcurrencyStamp);
         account.Ignore(a => a.TwoFactorEnabled);
