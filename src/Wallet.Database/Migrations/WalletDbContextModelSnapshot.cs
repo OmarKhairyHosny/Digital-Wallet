@@ -68,6 +68,57 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("account");
             });
 
+        modelBuilder.Entity("Wallet.Accounts.Session", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasColumnName("id");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(id);
+
+                b.Property<long>("AccountId")
+                    .HasColumnType("bigint")
+                    .HasColumnName("account_id");
+
+                b.Property<DateTimeOffset>("EndsAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("ends_at");
+
+                b.Property<bool>("EnrolOnly")
+                    .HasColumnType("boolean")
+                    .HasColumnName("enrol_only");
+
+                b.Property<DateTimeOffset>("IdleEndsAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("idle_ends_at");
+
+                b.Property<DateTimeOffset>("LastUsedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_used_at");
+
+                b.Property<DateTimeOffset>("StartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("started_at");
+
+                b.Property<byte[]>("TokenHash")
+                    .IsRequired()
+                    .HasColumnType("bytea")
+                    .HasColumnName("token_hash");
+
+                b.HasKey("Id")
+                    .HasName("pk_session");
+
+                b.HasIndex("AccountId")
+                    .HasDatabaseName("ix_session_account_id");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique()
+                    .HasDatabaseName("ux_session_token_hash");
+
+                b.ToTable("session");
+            });
+
         modelBuilder.Entity("Wallet.Database.CompatibilityProbe", b =>
             {
                 var id = b.Property<long>("Id")
@@ -98,6 +149,16 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ux_compatibility_probe_unique_key");
 
                 b.ToTable("compatibility_probe");
+            });
+
+        modelBuilder.Entity("Wallet.Accounts.Session", b =>
+            {
+                b.HasOne("Wallet.Accounts.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("fk_session_account");
             });
 #pragma warning restore 612, 618
     }
