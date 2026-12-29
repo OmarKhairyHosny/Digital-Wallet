@@ -12,9 +12,9 @@ namespace Wallet.UnitTests.Api;
 /// </summary>
 public sealed class AreaRulesTests
 {
-    // The ADR 0011 exceptions that exist today. Sign-up, sign-in and the Funding Source
-    // callback join this list when their tickets add them.
-    private static readonly string[] ExpectedOutsideTheAreas = ["GET /v1/health"];
+    // The ADR 0011 exceptions that exist today. Sign-in and the Funding Source callback
+    // join this list when their tickets add them.
+    private static readonly string[] ExpectedOutsideTheAreas = ["GET /v1/health", "POST /v1/sign-up"];
 
     [Fact]
     public async Task Every_endpoint_has_exactly_one_area_rule_or_the_outside_mark()
