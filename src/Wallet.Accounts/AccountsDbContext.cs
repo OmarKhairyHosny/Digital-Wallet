@@ -11,6 +11,12 @@ public sealed class AccountsDbContext(DbContextOptions<AccountsDbContext> option
     /// <summary>Holders and Operators, in the one account store (ADR 0011).</summary>
     public DbSet<Account> Accounts => Set<Account>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    /// <summary>Sessions, read and written only through <see cref="SessionStore"/> (ADR 0010).</summary>
+    internal DbSet<Session> Sessions => Set<Session>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
         modelBuilder.ApplyConfiguration(new AccountMapping());
+        AccountsModel.ApplySessions(modelBuilder);
+    }
 }

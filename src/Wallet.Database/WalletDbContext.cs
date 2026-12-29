@@ -32,5 +32,6 @@ public sealed class WalletDbContext(DbContextOptions<WalletDbContext> options) :
 
         // The same mapping AccountsDbContext uses, so the two agree (ADR 0013).
         modelBuilder.ApplyConfiguration(new AccountMapping());
+        AccountsModel.ApplySessions(modelBuilder);
     }
 }
