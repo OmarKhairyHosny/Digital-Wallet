@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Options;
 
 namespace Wallet.Api;
 
@@ -21,6 +20,32 @@ public static class AccountKindClaim
 }
 
 /// <summary>
+/// The claim an enrol-only session carries (ADR 0010). A session without it is a full one.
+/// </summary>
+public static class EnrolOnlyClaim
+{
+    /// <summary>The claim's name.</summary>
+    public const string Type = "enrol_only";
+
+    /// <summary>Its one value.</summary>
+    public const string Yes = "true";
+}
+
+/// <summary>
+/// The mark an endpoint in an area carries when an enrol-only session may use it: the steps
+/// of enrolling an authenticator app. Every other endpoint in the areas refuses such a
+/// session with 403. No endpoint carries it yet.
+/// </summary>
+public sealed class OpenToEnrolment
+{
+    internal static readonly OpenToEnrolment Mark = new();
+
+    private OpenToEnrolment()
+    {
+    }
+}
+
+/// <summary>
 /// The marker an endpoint carries when it is one of the ADR 0011 exceptions outside both
 /// areas: sign-up, sign-in, the signed Funding Source callback, and the health endpoint.
 /// It lets in a request with or without a session.
@@ -38,7 +63,8 @@ public sealed class OutsideTheAreas : IAllowAnonymous
 /// The Holder area and the Operator area (ADR 0011). Each is a route group with one access
 /// rule for the whole area; it adds no path segment. An endpoint in neither area, and not
 /// marked <see cref="OutsideTheAreas"/>, is refused whoever calls it. A request with no
-/// session gets 401; a session of the wrong kind gets 403.
+/// session gets 401; a session of the wrong kind gets 403, and so does an enrol-only session
+/// on an endpoint not marked <see cref="OpenToEnrolment"/>.
 /// </summary>
 public static class Areas
 {
@@ -48,8 +74,8 @@ public static class Areas
     /// <summary>The access rule of the Operator area: an Operator's session.</summary>
     public const string OperatorRule = "Operator area";
 
-    /// <summary>The authentication scheme until sign-in exists: every request has no session.</summary>
-    public const string NoSessionScheme = "NoSessionYet";
+    /// <summary>The authentication scheme: the session named by the request's bearer token.</summary>
+    public const string SessionScheme = SessionAuthentication.SchemeName;
 
     /// <summary>The Holder area, a route group under <paramref name="v1"/> with no path of its own.</summary>
     public static RouteGroupBuilder MapHolderArea(this IEndpointRouteBuilder v1) =>
@@ -64,20 +90,25 @@ public static class Areas
         where TBuilder : IEndpointConventionBuilder =>
         endpoint.WithMetadata(OutsideTheAreas.Mark);
 
+    /// <summary>Lets an enrol-only session use an endpoint in an area.</summary>
+    public static TBuilder MarkOpenToEnrolment<TBuilder>(this TBuilder endpoint)
+        where TBuilder : IEndpointConventionBuilder =>
+        endpoint.WithMetadata(OpenToEnrolment.Mark);
+
     internal static void AddAreas(IServiceCollection services)
     {
-        // Sessions do not exist yet: this scheme finds none, so the areas refuse every
-        // real request. The sign-in ticket replaces it.
-        services.AddAuthentication(NoSessionScheme)
-            .AddScheme<AuthenticationSchemeOptions, NoSessionYet>(NoSessionScheme, configureOptions: null);
+        services.AddAuthentication(SessionScheme)
+            .AddScheme<AuthenticationSchemeOptions, SessionAuthentication>(SessionScheme, configureOptions: null);
 
         services.AddAuthorizationBuilder()
             .AddPolicy(HolderRule, policy => policy
                 .RequireAuthenticatedUser()
-                .RequireClaim(AccountKindClaim.Type, AccountKindClaim.Holder))
+                .RequireClaim(AccountKindClaim.Type, AccountKindClaim.Holder)
+                .RequireAssertion(FullSessionOrOpenToEnrolment))
             .AddPolicy(OperatorRule, policy => policy
                 .RequireAuthenticatedUser()
-                .RequireClaim(AccountKindClaim.Type, AccountKindClaim.Operator))
+                .RequireClaim(AccountKindClaim.Type, AccountKindClaim.Operator)
+                .RequireAssertion(FullSessionOrOpenToEnrolment))
             // Denied by default. A request that matched no endpoint passes, so a path that
             // does not exist still answers 404.
             .SetFallbackPolicy(new AuthorizationPolicyBuilder()
@@ -85,13 +116,8 @@ public static class Areas
                 .Build());
     }
 
-    private sealed class NoSessionYet(
-        IOptionsMonitor<AuthenticationSchemeOptions> options,
-        ILoggerFactory logger,
-        System.Text.Encodings.Web.UrlEncoder encoder)
-        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
-    {
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-            Task.FromResult(AuthenticateResult.NoResult());
-    }
+    // An enrol-only session is let in only where the endpoint carries the enrolment mark.
+    private static bool FullSessionOrOpenToEnrolment(AuthorizationHandlerContext context) =>
+        !context.User.HasClaim(EnrolOnlyClaim.Type, EnrolOnlyClaim.Yes)
+        || (context.Resource is HttpContext http && http.GetEndpoint()?.Metadata.GetMetadata<OpenToEnrolment>() is not null);
 }

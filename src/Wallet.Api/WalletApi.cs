@@ -70,8 +70,11 @@ public static class WalletApi
         // Outside the Holder and Operator areas, explicitly marked: they need no session (ADR 0011).
         v1.MapGet(HealthEndpoint.Path, HealthEndpoint.AnswerAsync).MarkOutsideTheAreas();
         v1.MapPost(SignUpEndpoint.Path, SignUpEndpoint.AnswerAsync).MarkOutsideTheAreas();
+        v1.MapPost(SignInEndpoint.Path, SignInEndpoint.AnswerAsync).MarkOutsideTheAreas();
 
         // Every other endpoint goes in v1.MapHolderArea() or v1.MapOperatorArea() (Areas).
+        var holderArea = v1.MapHolderArea();
+        holderArea.MapGet(ProfileEndpoint.Path, ProfileEndpoint.AnswerAsync);
 
         return app;
     }

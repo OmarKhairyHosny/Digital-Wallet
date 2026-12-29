@@ -37,9 +37,15 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         // none until they set one at first sign-in.
         account.Property(a => a.PasswordHash).HasColumnName("password_hash");
 
+        // Wrong passwords in a row, and the end of the sign-in lock they cause, by the app's
+        // clock (ADR 0014). HolderSignIn reads and writes them; Identity's own lockout, which
+        // reads the system time, stays off.
+        account.Property(a => a.AccessFailedCount).HasColumnName("access_failed_count");
+        account.Property(a => a.LockoutEnd).HasColumnName("lockout_end");
+
         // Sign-up collects no email address and no phone number, so there are no columns
         // for them (BRD 3.1). The rest of Identity's columns arrive with the tickets that
-        // use them: authenticator apps, lockout and sign-in.
+        // use them, such as authenticator apps.
         account.Ignore(a => a.NormalizedUserName);
         account.Ignore(a => a.Email);
         account.Ignore(a => a.NormalizedEmail);
@@ -49,9 +55,7 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Ignore(a => a.SecurityStamp);
         account.Ignore(a => a.ConcurrencyStamp);
         account.Ignore(a => a.TwoFactorEnabled);
-        account.Ignore(a => a.LockoutEnd);
         account.Ignore(a => a.LockoutEnabled);
-        account.Ignore(a => a.AccessFailedCount);
     }
 
     private static string ToColumn(AccountKind kind) => kind switch
