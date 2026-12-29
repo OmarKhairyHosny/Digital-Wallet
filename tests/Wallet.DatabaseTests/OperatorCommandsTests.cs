@@ -16,6 +16,10 @@ public sealed class OperatorCommandsTests(MigratedDatabase database) : IClassFix
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
 
+    // Long enough that a slow machine does not fail a healthy run, and only ever
+    // waited out in full when something is wrong.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     private readonly MovableClock _clock = new(Start);
 
     [Fact]
@@ -167,6 +171,51 @@ public sealed class OperatorCommandsTests(MigratedDatabase database) : IClassFix
     }
 
     [Fact]
+    public async Task A_session_started_while_a_removal_is_in_progress_waits_for_it_and_is_refused()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var name = NewName();
+        await RunAsync(["create-operator", name], cancellationToken);
+
+        // The removal, as remove-operator does it: lock the row, mark it removed, end the
+        // sessions, and not commit yet.
+        await using var remover = await database.OpenOwnerConnectionAsync(cancellationToken);
+        await using var removal = await remover.BeginTransactionAsync(cancellationToken);
+        await ExecuteAsync(
+            remover,
+            removal,
+            """
+            SELECT id FROM account WHERE user_name = @name FOR UPDATE;
+            UPDATE account
+                SET removed_at = now(), password_hash = NULL, password_expires_at = NULL, must_change_password = false
+                WHERE user_name = @name;
+            DELETE FROM session WHERE account_id = (SELECT id FROM account WHERE user_name = @name);
+            """,
+            name,
+            cancellationToken);
+
+        // A session started at the same moment, as the running app's restricted role.
+        await using var starter = await database.OpenConnectionAsync(cancellationToken);
+        var start = ExecuteAsync(
+            starter,
+            null,
+            """
+            INSERT INTO session (account_id, token_hash, enrol_only, started_at, last_used_at, idle_ends_at, ends_at)
+            SELECT id, sha256(convert_to(@name, 'UTF8')), false, now(), now(), now() + interval '1 minute', now() + interval '1 hour'
+            FROM account WHERE user_name = @name
+            """,
+            name,
+            cancellationToken);
+
+        await WaitUntilBlockedByAsync(waiting: starter, holding: remover, cancellationToken);
+        await removal.CommitAsync(cancellationToken);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => start.WaitAsync(Patience, cancellationToken));
+        Assert.Equal("tr_session_account_is_not_removed", refused.ConstraintName);
+        Assert.Equal(0, await SessionCountAsync(name, cancellationToken));
+    }
+
+    [Fact]
     public async Task Remove_operator_with_an_unknown_name_exits_1_and_changes_nothing()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -267,6 +316,58 @@ public sealed class OperatorCommandsTests(MigratedDatabase database) : IClassFix
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.Add(new NpgsqlParameter("name", name));
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task ExecuteAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        string sql,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.Add(new NpgsqlParameter("name", name));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private async Task<long> SessionCountAsync(string name, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenOwnerConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM session s JOIN account a ON a.id = s.account_id WHERE a.user_name = @name",
+            connection);
+        command.Parameters.Add(new NpgsqlParameter("name", name));
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    /// <summary>
+    /// Returns once PostgreSQL itself reports that one connection is waiting on a lock
+    /// the other holds, so a test never has to guess with a sleep.
+    /// </summary>
+    private async Task WaitUntilBlockedByAsync(
+        NpgsqlConnection waiting,
+        NpgsqlConnection holding,
+        CancellationToken cancellationToken)
+    {
+        await using var observer = await database.OpenOwnerConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT @holding = ANY(pg_blocking_pids(@waiting))",
+            observer);
+        command.Parameters.Add(new NpgsqlParameter<int>("holding", holding.ProcessID));
+        command.Parameters.Add(new NpgsqlParameter<int>("waiting", waiting.ProcessID));
+
+        var deadline = DateTime.UtcNow + Patience;
+        while (DateTime.UtcNow < deadline)
+        {
+            if ((bool)(await command.ExecuteScalarAsync(cancellationToken))!)
+            {
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
+        }
+
+        Assert.Fail("The session start never waited on the removal's lock.");
     }
 
     /// <summary>The app's clock, moved by the test (ADR 0014).</summary>

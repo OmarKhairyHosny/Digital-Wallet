@@ -74,16 +74,22 @@ public partial class AddOperatorPasswordAndRemoval : Migration
                 EXECUTE FUNCTION account_removal_is_final();
             """);
 
-        // No session starts for a removed account. FOR SHARE waits for a removal in progress
-        // on that row and then reads it as committed, so a session cannot slip in while
-        // the removal ends the account's sessions.
+        // No session starts for a removed account. The row is locked FOR SHARE whatever its
+        // state, and only then is removed_at tested: a filter on removed_at in the locking
+        // query would be applied to the last committed copy before any lock, so it would not
+        // wait for a removal in progress. Locked first, the row is read again in its newest
+        // committed version once the removal ends (READ COMMITTED), so a session cannot slip
+        // in while the removal ends the account's sessions.
         migrationBuilder.Sql(
             """
             CREATE FUNCTION session_account_is_not_removed() RETURNS trigger
                 LANGUAGE plpgsql
             AS $$
+            DECLARE
+                account_removed_at timestamp with time zone;
             BEGIN
-                IF EXISTS (SELECT FROM account WHERE id = NEW.account_id AND removed_at IS NOT NULL FOR SHARE) THEN
+                SELECT removed_at INTO account_removed_at FROM account WHERE id = NEW.account_id FOR SHARE;
+                IF account_removed_at IS NOT NULL THEN
                     RAISE EXCEPTION 'Account % has been removed and starts no session.', NEW.account_id
                         USING ERRCODE = 'integrity_constraint_violation',
                               CONSTRAINT = 'tr_session_account_is_not_removed';
