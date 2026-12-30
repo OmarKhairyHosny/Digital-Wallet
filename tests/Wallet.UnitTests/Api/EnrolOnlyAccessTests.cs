@@ -61,7 +61,13 @@ public sealed class EnrolOnlyAccessTests
             .Order(StringComparer.Ordinal);
 
         Assert.Equal(
-            ["HTTP: POST /v1/authenticator => StartAsync", "HTTP: POST /v1/authenticator/confirm => ConfirmAsync"],
+            [
+                "HTTP: POST /v1/authenticator => StartAsync",
+                "HTTP: POST /v1/authenticator/confirm => ConfirmAsync",
+                "HTTP: POST /v1/operator/authenticator => StartAsync",
+                "HTTP: POST /v1/operator/authenticator/confirm => ConfirmAsync",
+                "HTTP: PUT /v1/operator/password => AnswerAsync",
+            ],
             marked);
     }
 

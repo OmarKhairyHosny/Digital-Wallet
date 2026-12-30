@@ -85,7 +85,7 @@ public sealed class FullSignInTests(MigratedDatabase database) : IClassFixture<M
         using var start = new ManualResetEventSlim();
 
         // Fewer than five, so the refused ones cannot lock the account between them.
-        var tries = Enumerable.Range(0, HolderSignIn.WrongTriesBeforeLock - 1).Select(_ => Task.Run(
+        var tries = Enumerable.Range(0, AccountSignIn.WrongTriesBeforeLock - 1).Select(_ => Task.Run(
             async () =>
             {
                 start.Wait(cancellationToken);
@@ -140,7 +140,7 @@ public sealed class FullSignInTests(MigratedDatabase database) : IClassFixture<M
         var holder = await EnrolledHolderAsync(client, clock, cancellationToken);
         using var start = new ManualResetEventSlim();
 
-        var tries = Enumerable.Range(0, HolderSignIn.WrongTriesBeforeLock - 1).Select(_ => Task.Run(
+        var tries = Enumerable.Range(0, AccountSignIn.WrongTriesBeforeLock - 1).Select(_ => Task.Run(
             async () =>
             {
                 start.Wait(cancellationToken);
@@ -227,7 +227,7 @@ public sealed class FullSignInTests(MigratedDatabase database) : IClassFixture<M
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, holder.Name, GoodPassword, code: CodeFor(holder.Secret, clock), cancellationToken: cancellationToken));
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, holder.Name, GoodPassword, recoveryCode: holder.RecoveryCodes[1], cancellationToken: cancellationToken));
 
-        clock.Advance(HolderSignIn.LockDuration - TimeSpan.FromSeconds(1));
+        clock.Advance(AccountSignIn.LockDuration - TimeSpan.FromSeconds(1));
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, holder.Name, GoodPassword, code: CodeFor(holder.Secret, clock), cancellationToken: cancellationToken));
 
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -247,7 +247,7 @@ public sealed class FullSignInTests(MigratedDatabase database) : IClassFixture<M
         var holder = await EnrolledHolderAsync(client, clock, cancellationToken);
 
         // Four wrong tries, then the right password alone: not complete, so it is the fifth.
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock - 1; i++)
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock - 1; i++)
         {
             Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, holder.Name, WrongPassword, cancellationToken: cancellationToken));
         }
@@ -256,10 +256,10 @@ public sealed class FullSignInTests(MigratedDatabase database) : IClassFixture<M
         Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, holder.Name, GoodPassword, code: CodeFor(holder.Secret, clock), cancellationToken: cancellationToken));
 
         // After the lock, four wrong tries and a complete sign-in, then four more: no lock.
-        clock.Advance(HolderSignIn.LockDuration);
+        clock.Advance(AccountSignIn.LockDuration);
         for (var round = 0; round < 2; round++)
         {
-            for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock - 1; i++)
+            for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock - 1; i++)
             {
                 Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, holder.Name, WrongPassword, cancellationToken: cancellationToken));
             }

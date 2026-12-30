@@ -14,6 +14,12 @@ public enum EnrolmentOutcome
 
     /// <summary>The account has already enrolled an authenticator app.</summary>
     AlreadyEnrolled,
+
+    /// <summary>
+    /// The account must change its password first: an Operator who still has the one-time
+    /// password. Nothing changed.
+    /// </summary>
+    PasswordChangeRequired,
 }
 
 /// <summary>A started enrolment: the new secret, and the URI an authenticator app reads it from.</summary>
@@ -23,14 +29,16 @@ public sealed record StartedEnrolment(EnrolmentOutcome Outcome, SensitiveValue? 
 public sealed record ConfirmedEnrolment(EnrolmentOutcome Outcome, IReadOnlyList<SensitiveValue> RecoveryCodes);
 
 /// <summary>
-/// A Holder enrols an authenticator app (BRD 3.1, ADR 0010). Starting gives a new secret,
+/// A Holder or an Operator enrols an authenticator app (BRD 3.1, ADR 0010); both kinds share
+/// this one enrolment (ADR 0011). An Operator who still has the one-time password sets a
+/// password first, and until then is refused. Starting gives a new secret,
 /// which replaces any earlier one not yet confirmed; it is stored encrypted. Confirming with
 /// a right code finishes enrolment, marks that code used, stores the hashes of 10 new
 /// recovery codes and ends the account's enrol-only sessions, all at once. A wrong code
 /// counts towards the sign-in lock; while the lock lasts a right code is refused too.
 /// Times come from the app's clock (ADR 0014).
 /// </summary>
-public sealed class HolderEnrolment(
+public sealed class AuthenticatorEnrolment(
     AccountsDbContext context,
     IAuthenticatorSecretProtector protector,
     SessionStore sessions,
@@ -44,11 +52,16 @@ public sealed class HolderEnrolment(
         var account = await context.Accounts
             .AsNoTracking()
             .Where(a => a.Id == accountId)
-            .Select(a => new { a.UserName, a.TwoFactorEnabled })
+            .Select(a => new { a.UserName, a.TwoFactorEnabled, a.MustChangePassword })
             .SingleAsync(cancellationToken);
         if (account.TwoFactorEnabled)
         {
             return new StartedEnrolment(EnrolmentOutcome.AlreadyEnrolled, null, null);
+        }
+
+        if (account.MustChangePassword)
+        {
+            return new StartedEnrolment(EnrolmentOutcome.PasswordChangeRequired, null, null);
         }
 
         var secret = AuthenticatorCode.CreateSecret();
@@ -56,7 +69,7 @@ public sealed class HolderEnrolment(
 
         // Only while enrolment is not finished, so a confirmation at the same instant wins.
         var changed = await context.Accounts
-            .Where(a => a.Id == accountId && !a.TwoFactorEnabled)
+            .Where(a => a.Id == accountId && !a.TwoFactorEnabled && !a.MustChangePassword)
             .ExecuteUpdateAsync(set => set.SetProperty(a => a.AuthenticatorSecret, stored), cancellationToken);
         if (changed == 0)
         {
@@ -71,11 +84,16 @@ public sealed class HolderEnrolment(
         var account = await context.Accounts
             .AsNoTracking()
             .Where(a => a.Id == accountId)
-            .Select(a => new { a.TwoFactorEnabled, a.AuthenticatorSecret, a.AuthenticatorLastStep, a.LockoutEnd })
+            .Select(a => new { a.TwoFactorEnabled, a.MustChangePassword, a.AuthenticatorSecret, a.AuthenticatorLastStep, a.LockoutEnd })
             .SingleAsync(cancellationToken);
         if (account.TwoFactorEnabled)
         {
             return new ConfirmedEnrolment(EnrolmentOutcome.AlreadyEnrolled, []);
+        }
+
+        if (account.MustChangePassword)
+        {
+            return new ConfirmedEnrolment(EnrolmentOutcome.PasswordChangeRequired, []);
         }
 
         var now = clock.GetUtcNow();
@@ -101,6 +119,7 @@ public sealed class HolderEnrolment(
         var finished = await context.Accounts
             .Where(a => a.Id == accountId
                 && !a.TwoFactorEnabled
+                && !a.MustChangePassword
                 && a.AuthenticatorSecret == account.AuthenticatorSecret
                 && (a.LockoutEnd == null || a.LockoutEnd <= now)
                 && (a.AuthenticatorLastStep == null || a.AuthenticatorLastStep < step))

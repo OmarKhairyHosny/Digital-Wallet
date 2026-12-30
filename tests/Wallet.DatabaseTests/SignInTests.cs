@@ -4,7 +4,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -114,18 +113,20 @@ public sealed class SignInTests(MigratedDatabase database) : IClassFixture<Migra
         using var client = ClientFor(app);
         var name = await SignUpAsync(client, cancellationToken);
         var locked = await SignUpAsync(client, cancellationToken);
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock; i++)
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock; i++)
         {
             using var wrong = await SignInAsync(client, locked, WrongPassword, cancellationToken);
         }
 
+        // An Operator may sign in since #49, so this one's one-time password was given more
+        // than 24 hours ago: the right password, past its end.
         var operatorName = NewName();
+        string operatorPassword;
         await using (var context = database.CreateAccountsContext())
         {
-            var operatorAccount = Account.CreateOperator(operatorName, TimeProvider.System);
-            operatorAccount.PasswordHash = new PasswordHasher<Account>().HashPassword(operatorAccount, GoodPassword);
-            context.Accounts.Add(operatorAccount);
-            await context.SaveChangesAsync(cancellationToken);
+            var created = await new OperatorAccounts(context, new MovableClock(Start - TimeSpan.FromHours(25)))
+                .CreateAsync(operatorName, cancellationToken);
+            operatorPassword = created.Password!.Reveal();
         }
 
         var answers = new List<string>();
@@ -135,7 +136,7 @@ public sealed class SignInTests(MigratedDatabase database) : IClassFixture<Migra
             ("not a valid name!", GoodPassword),
             (name, WrongPassword),
             (locked, GoodPassword),
-            (operatorName, GoodPassword),
+            (operatorName, operatorPassword),
         })
         {
             using var response = await SignInAsync(client, username, password, cancellationToken);
@@ -155,7 +156,7 @@ public sealed class SignInTests(MigratedDatabase database) : IClassFixture<Migra
         using var client = ClientFor(app);
         var name = await SignUpAsync(client, cancellationToken);
 
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock; i++)
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock; i++)
         {
             using var wrong = await SignInAsync(client, name, WrongPassword, cancellationToken);
             Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
@@ -182,13 +183,13 @@ public sealed class SignInTests(MigratedDatabase database) : IClassFixture<Migra
         await using var app = await StartAsync(clock, cancellationToken);
         using var client = ClientFor(app);
         var name = await SignUpAsync(client, cancellationToken);
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock; i++)
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock; i++)
         {
             using var wrong = await SignInAsync(client, name, WrongPassword, cancellationToken);
         }
 
-        clock.Advance(HolderSignIn.LockDuration);
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock - 1; i++)
+        clock.Advance(AccountSignIn.LockDuration);
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock - 1; i++)
         {
             Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, name, WrongPassword, cancellationToken));
         }
@@ -206,7 +207,7 @@ public sealed class SignInTests(MigratedDatabase database) : IClassFixture<Migra
 
         for (var round = 0; round < 2; round++)
         {
-            for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock - 1; i++)
+            for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock - 1; i++)
             {
                 Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, name, WrongPassword, cancellationToken));
             }
@@ -224,7 +225,7 @@ public sealed class SignInTests(MigratedDatabase database) : IClassFixture<Migra
         var name = await SignUpAsync(client, cancellationToken);
         using var start = new ManualResetEventSlim();
 
-        var tries = Enumerable.Range(0, HolderSignIn.WrongTriesBeforeLock).Select(_ => Task.Run(
+        var tries = Enumerable.Range(0, AccountSignIn.WrongTriesBeforeLock).Select(_ => Task.Run(
             async () =>
             {
                 start.Wait(cancellationToken);

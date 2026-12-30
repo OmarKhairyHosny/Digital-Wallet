@@ -43,7 +43,7 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Ignore(a => a.IsOperatorBeforeFirstSignIn);
 
         // Wrong passwords in a row, and the end of the sign-in lock they cause, by the app's
-        // clock (ADR 0014). HolderSignIn reads and writes them; Identity's own lockout, which
+        // clock (ADR 0014). AccountSignIn reads and writes them; Identity's own lockout, which
         // reads the system time, stays off.
         account.Property(a => a.AccessFailedCount).HasColumnName("access_failed_count");
         account.Property(a => a.LockoutEnd).HasColumnName("lockout_end");

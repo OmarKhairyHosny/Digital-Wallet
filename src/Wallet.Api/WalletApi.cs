@@ -78,6 +78,12 @@ public static class WalletApi
         holderArea.MapPost(AuthenticatorEndpoints.StartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();
         holderArea.MapPost(AuthenticatorEndpoints.ConfirmPath, AuthenticatorEndpoints.ConfirmAsync).MarkOpenToEnrolment();
 
+        // An Operator's first sign-in: the password first, then the same enrolment as a Holder's.
+        var operatorArea = v1.MapOperatorArea();
+        operatorArea.MapPut(OperatorPasswordEndpoint.Path, OperatorPasswordEndpoint.AnswerAsync).MarkOpenToEnrolment();
+        operatorArea.MapPost(AuthenticatorEndpoints.OperatorStartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();
+        operatorArea.MapPost(AuthenticatorEndpoints.OperatorConfirmPath, AuthenticatorEndpoints.ConfirmAsync).MarkOpenToEnrolment();
+
         return app;
     }
 
