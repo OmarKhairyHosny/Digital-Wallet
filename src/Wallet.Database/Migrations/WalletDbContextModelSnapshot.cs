@@ -16,7 +16,7 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229181429_AddOperatorPasswordAndRemoval";
+    public override string LastMigrationId => "20261229192150_AddAccountSignInLock";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -36,6 +36,10 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
 
                 NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(id);
 
+                b.Property<int>("AccessFailedCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("access_failed_count");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
@@ -48,6 +52,10 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("kind");
+
+                b.Property<DateTimeOffset?>("LockoutEnd")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("lockout_end");
 
                 b.Property<bool>("MustChangePassword")
                     .HasColumnType("boolean")

@@ -35,6 +35,9 @@ public static class WalletApi
         // Starting against a database that has not been migrated fails (ADR 0013).
         builder.Services.AddHostedService<DatabaseMigratedCheck>();
 
+        // Accounts, through ASP.NET Core Identity and its EF Core storage (ADRs 0010, 0013).
+        AccountsIdentity.AddAccountsIdentity(builder.Services);
+
         // Every error answer in one shape, carrying the correlation ID (Problems).
         Problems.AddProblems(builder.Services);
 
@@ -64,10 +67,14 @@ public static class WalletApi
 
         var v1 = app.MapGroup(PathBase);
 
-        // Outside the Holder and Operator areas, explicitly marked: it needs no session (ADR 0011).
+        // Outside the Holder and Operator areas, explicitly marked: they need no session (ADR 0011).
         v1.MapGet(HealthEndpoint.Path, HealthEndpoint.AnswerAsync).MarkOutsideTheAreas();
+        v1.MapPost(SignUpEndpoint.Path, SignUpEndpoint.AnswerAsync).MarkOutsideTheAreas();
+        v1.MapPost(SignInEndpoint.Path, SignInEndpoint.AnswerAsync).MarkOutsideTheAreas();
 
         // Every other endpoint goes in v1.MapHolderArea() or v1.MapOperatorArea() (Areas).
+        var holderArea = v1.MapHolderArea();
+        holderArea.MapGet(ProfileEndpoint.Path, ProfileEndpoint.AnswerAsync);
 
         return app;
     }

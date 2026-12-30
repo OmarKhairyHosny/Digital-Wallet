@@ -7,6 +7,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Identity's EF Core storage for the account store, connected here so Wallet.Accounts
+         needs no ASP.NET Core assembly (ADRs 0013, 0016). -->
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Wallet.Accounts\Wallet.Accounts.csproj" />
     <ProjectReference Include="..\Wallet.FundingSource\Wallet.FundingSource.csproj" />
     <ProjectReference Include="..\Wallet.Money\Wallet.Money.csproj" />

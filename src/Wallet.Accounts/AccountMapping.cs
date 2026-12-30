@@ -33,7 +33,8 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Property(a => a.DisplayName).HasColumnName("display_name");
         account.Property(a => a.CreatedAt).HasColumnName("created_at");
 
-        // Only a hash made by Identity's password hasher, never the password (ADR 0010).
+        // Only a hash made by Identity's password hasher, never the password (ADR 0010). An
+        // Operator's first one is a one-time password, which ends and must be changed.
         account.Property(a => a.PasswordHash).HasColumnName("password_hash");
         account.Property(a => a.PasswordExpiresAt).HasColumnName("password_expires_at");
         account.Property(a => a.MustChangePassword).HasColumnName("must_change_password");
@@ -41,9 +42,15 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Ignore(a => a.IsRemoved);
         account.Ignore(a => a.IsOperatorBeforeFirstSignIn);
 
+        // Wrong passwords in a row, and the end of the sign-in lock they cause, by the app's
+        // clock (ADR 0014). HolderSignIn reads and writes them; Identity's own lockout, which
+        // reads the system time, stays off.
+        account.Property(a => a.AccessFailedCount).HasColumnName("access_failed_count");
+        account.Property(a => a.LockoutEnd).HasColumnName("lockout_end");
+
         // Sign-up collects no email address and no phone number, so there are no columns
         // for them (BRD 3.1). The rest of Identity's columns arrive with the tickets that
-        // use them: authenticator apps, lockout and sign-in.
+        // use them, such as authenticator apps.
         account.Ignore(a => a.NormalizedUserName);
         account.Ignore(a => a.Email);
         account.Ignore(a => a.NormalizedEmail);
@@ -53,9 +60,7 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Ignore(a => a.SecurityStamp);
         account.Ignore(a => a.ConcurrencyStamp);
         account.Ignore(a => a.TwoFactorEnabled);
-        account.Ignore(a => a.LockoutEnd);
         account.Ignore(a => a.LockoutEnabled);
-        account.Ignore(a => a.AccessFailedCount);
     }
 
     private static string ToColumn(AccountKind kind) => kind switch
