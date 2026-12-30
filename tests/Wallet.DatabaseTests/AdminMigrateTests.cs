@@ -18,7 +18,7 @@ public sealed class AdminMigrateTests(FreshDatabase database) : IClassFixture<Fr
         var output = new StringWriter();
         var error = new StringWriter();
 
-        var exitCode = await AdminCommands.RunAsync(["migrate"], database.Setting, output, error, cancellationToken);
+        var exitCode = await AdminCommands.RunAsync(["migrate"], database.Setting, TimeProvider.System, output, error, cancellationToken);
 
         Assert.True(exitCode == 0, $"migrate exited with {exitCode}: {error}");
 

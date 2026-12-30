@@ -31,7 +31,7 @@ public sealed class MigratedDatabase : IAsyncLifetime
         try
         {
             exitCode = await AdminCommands.RunAsync(
-                ["migrate"], _database.Setting, TextWriter.Null, error, CancellationToken.None);
+                ["migrate"], _database.Setting, TimeProvider.System, TextWriter.Null, error, CancellationToken.None);
         }
         finally
         {
@@ -45,6 +45,12 @@ public sealed class MigratedDatabase : IAsyncLifetime
     }
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();
+
+    /// <summary>
+    /// The settings a <c>Wallet.Admin</c> command reads for this database: the owner
+    /// connection string pointed at it, and the app connection string from the environment.
+    /// </summary>
+    public string? Setting(string name) => _database.Setting(name);
 
     /// <summary>How the restricted role reaches this database.</summary>
     public string AppConnectionString => _database.AppConnectionString;

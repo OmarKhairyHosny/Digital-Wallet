@@ -15,21 +15,29 @@ public sealed class SessionStore(AccountsDbContext context, TimeProvider clock)
     /// only the token's hash.
     /// </summary>
     /// <param name="enrolOnly">Whether the session may only finish enrolling an authenticator app.</param>
-    /// <exception cref="InvalidOperationException">There is no account with that ID.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// There is no account with that ID, or it has been removed. The database refuses a
+    /// session for a removed account too, even one removed during this call.
+    /// </exception>
     public async Task<StartedSession> StartAsync(long accountId, bool enrolOnly, CancellationToken cancellationToken)
     {
-        var kinds = await context.Accounts
+        var accounts = await context.Accounts
             .Where(a => a.Id == accountId)
-            .Select(a => a.Kind)
+            .Select(a => new { a.Kind, a.RemovedAt })
             .ToListAsync(cancellationToken);
-        if (kinds.Count == 0)
+        if (accounts.Count == 0)
         {
             throw new InvalidOperationException($"There is no account {accountId}.");
         }
 
+        if (accounts[0].RemovedAt is not null)
+        {
+            throw new InvalidOperationException($"Account {accountId} has been removed and starts no session.");
+        }
+
         var token = SessionToken.Create();
         var session = Session.Start(
-            accountId, SessionToken.Hash(token), enrolOnly, SessionLimits.For(kinds[0], enrolOnly), clock.GetUtcNow());
+            accountId, SessionToken.Hash(token), enrolOnly, SessionLimits.For(accounts[0].Kind, enrolOnly), clock.GetUtcNow());
         context.Sessions.Add(session);
         await context.SaveChangesAsync(cancellationToken);
         context.Entry(session).State = EntityState.Detached;
