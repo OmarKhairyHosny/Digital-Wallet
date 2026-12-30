@@ -33,9 +33,14 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Property(a => a.DisplayName).HasColumnName("display_name");
         account.Property(a => a.CreatedAt).HasColumnName("created_at");
 
-        // Identity's hash of the password, never the password (ADR 0010). An Operator has
-        // none until they set one at first sign-in.
+        // Only a hash made by Identity's password hasher, never the password (ADR 0010). An
+        // Operator's first one is a one-time password, which ends and must be changed.
         account.Property(a => a.PasswordHash).HasColumnName("password_hash");
+        account.Property(a => a.PasswordExpiresAt).HasColumnName("password_expires_at");
+        account.Property(a => a.MustChangePassword).HasColumnName("must_change_password");
+        account.Property(a => a.RemovedAt).HasColumnName("removed_at");
+        account.Ignore(a => a.IsRemoved);
+        account.Ignore(a => a.IsOperatorBeforeFirstSignIn);
 
         // Wrong passwords in a row, and the end of the sign-in lock they cause, by the app's
         // clock (ADR 0014). HolderSignIn reads and writes them; Identity's own lockout, which

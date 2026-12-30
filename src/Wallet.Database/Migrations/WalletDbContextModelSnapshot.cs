@@ -57,9 +57,21 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("lockout_end");
 
+                b.Property<bool>("MustChangePassword")
+                    .HasColumnType("boolean")
+                    .HasColumnName("must_change_password");
+
+                b.Property<DateTimeOffset?>("PasswordExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("password_expires_at");
+
                 b.Property<string>("PasswordHash")
                     .HasColumnType("text")
                     .HasColumnName("password_hash");
+
+                b.Property<DateTimeOffset?>("RemovedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("removed_at");
 
                 b.Property<string>("UserName")
                     .IsRequired()
