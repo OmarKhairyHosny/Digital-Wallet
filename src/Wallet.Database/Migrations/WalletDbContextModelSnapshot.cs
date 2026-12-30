@@ -16,7 +16,7 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229192150_AddAccountSignInLock";
+    public override string LastMigrationId => "20261230162010_AddAuthenticatorEnrolment";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -40,6 +40,14 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("integer")
                     .HasColumnName("access_failed_count");
 
+                b.Property<long?>("AuthenticatorLastStep")
+                    .HasColumnType("bigint")
+                    .HasColumnName("authenticator_last_step");
+
+                b.Property<string>("AuthenticatorSecret")
+                    .HasColumnType("text")
+                    .HasColumnName("authenticator_secret");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
@@ -61,6 +69,10 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("password_hash");
 
+                b.Property<bool>("TwoFactorEnabled")
+                    .HasColumnType("boolean")
+                    .HasColumnName("two_factor_enabled");
+
                 b.Property<string>("UserName")
                     .IsRequired()
                     .HasColumnType("text")
@@ -74,6 +86,38 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ux_account_user_name");
 
                 b.ToTable("account");
+            });
+
+        modelBuilder.Entity("Wallet.Accounts.RecoveryCode", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasColumnName("id");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(id);
+
+                b.Property<long>("AccountId")
+                    .HasColumnType("bigint")
+                    .HasColumnName("account_id");
+
+                b.Property<byte[]>("CodeHash")
+                    .IsRequired()
+                    .HasColumnType("bytea")
+                    .HasColumnName("code_hash");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.HasKey("Id")
+                    .HasName("pk_recovery_code");
+
+                b.HasIndex("AccountId", "CodeHash")
+                    .IsUnique()
+                    .HasDatabaseName("ux_recovery_code_account_id_code_hash");
+
+                b.ToTable("recovery_code");
             });
 
         modelBuilder.Entity("Wallet.Accounts.Session", b =>
@@ -157,6 +201,16 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ux_compatibility_probe_unique_key");
 
                 b.ToTable("compatibility_probe");
+            });
+
+        modelBuilder.Entity("Wallet.Accounts.RecoveryCode", b =>
+            {
+                b.HasOne("Wallet.Accounts.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("fk_recovery_code_account");
             });
 
         modelBuilder.Entity("Wallet.Accounts.Session", b =>

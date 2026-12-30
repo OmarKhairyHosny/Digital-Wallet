@@ -26,7 +26,7 @@ public sealed class ProblemAnswerTests
     public void The_codes_of_this_milestone_are_defined()
     {
         Assert.Equal(
-            ["display-name-invalid", "password-invalid", "username-invalid", "username-taken"],
+            ["current-credentials-invalid", "display-name-invalid", "password-invalid", "username-invalid", "username-taken"],
             RejectionCode.All.Order(StringComparer.Ordinal));
     }
 

@@ -24,6 +24,19 @@ public sealed class Account : IdentityUser<long>
     /// <summary>When the account was created, by the app's clock (ADR 0014).</summary>
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// The authenticator app's secret, encrypted with Data Protection (ADR 0010), from the
+    /// start of enrolment on. Null until enrolment starts. Whether enrolment is finished is
+    /// <see cref="IdentityUser{TKey}.TwoFactorEnabled"/>.
+    /// </summary>
+    public string? AuthenticatorSecret { get; private set; }
+
+    /// <summary>
+    /// The 30-second step of the last authenticator code accepted, so that a code is used
+    /// only once (ADR 0010). Null until a code is accepted.
+    /// </summary>
+    public long? AuthenticatorLastStep { get; private set; }
+
     /// <exception cref="ArgumentException">The Username or the Display Name breaks its rule.</exception>
     public static Account CreateHolder(string username, string displayName, TimeProvider clock)
     {

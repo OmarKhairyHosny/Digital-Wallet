@@ -18,6 +18,12 @@ public static class RejectionCode
     /// <summary>Sign-up: the password does not follow the password rules.</summary>
     public const string PasswordInvalid = "password-invalid";
 
+    /// <summary>
+    /// The password or the authenticator code given is wrong, or the account is locked
+    /// after too many wrong tries.
+    /// </summary>
+    public const string CurrentCredentialsInvalid = "current-credentials-invalid";
+
     /// <summary>Every code above. A code that is not here is not a Rejection.</summary>
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -25,6 +31,7 @@ public static class RejectionCode
         UsernameInvalid,
         DisplayNameInvalid,
         PasswordInvalid,
+        CurrentCredentialsInvalid,
     };
 }
 

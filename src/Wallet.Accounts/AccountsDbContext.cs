@@ -14,9 +14,13 @@ public sealed class AccountsDbContext(DbContextOptions<AccountsDbContext> option
     /// <summary>Sessions, read and written only through <see cref="SessionStore"/> (ADR 0010).</summary>
     internal DbSet<Session> Sessions => Set<Session>();
 
+    /// <summary>Recovery codes, as hashes, written only through <see cref="HolderEnrolment"/> (ADR 0010).</summary>
+    internal DbSet<RecoveryCode> RecoveryCodes => Set<RecoveryCode>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new AccountMapping());
         AccountsModel.ApplySessions(modelBuilder);
+        AccountsModel.ApplyRecoveryCodes(modelBuilder);
     }
 }

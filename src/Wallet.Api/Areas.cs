@@ -34,7 +34,7 @@ public static class EnrolOnlyClaim
 /// <summary>
 /// The mark an endpoint in an area carries when an enrol-only session may use it: the steps
 /// of enrolling an authenticator app. Every other endpoint in the areas refuses such a
-/// session with 403. No endpoint carries it yet.
+/// session with 403. Starting and confirming enrolment carry it.
 /// </summary>
 public sealed class OpenToEnrolment
 {

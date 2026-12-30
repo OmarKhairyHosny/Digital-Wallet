@@ -50,15 +50,19 @@ public sealed class EnrolOnlyAccessTests
     }
 
     [Fact]
-    public async Task No_endpoint_of_the_real_app_carries_the_enrolment_mark_yet()
+    public async Task Only_the_enrolment_endpoints_of_the_real_app_carry_the_enrolment_mark()
     {
         await using var app = WalletApi.Build(TestWallet.CreateBuilder());
 
         var marked = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(source => source.Endpoints)
-            .Where(endpoint => endpoint.Metadata.GetMetadata<OpenToEnrolment>() is not null);
+            .Where(endpoint => endpoint.Metadata.GetMetadata<OpenToEnrolment>() is not null)
+            .Select(endpoint => endpoint.DisplayName)
+            .Order(StringComparer.Ordinal);
 
-        Assert.Empty(marked);
+        Assert.Equal(
+            ["HTTP: POST /v1/authenticator => StartAsync", "HTTP: POST /v1/authenticator/confirm => ConfirmAsync"],
+            marked);
     }
 
     [Theory]
