@@ -120,6 +120,15 @@ public sealed class SessionStore(AccountsDbContext context, TimeProvider clock)
             .ExecuteDeleteAsync(cancellationToken);
 
     /// <summary>
+    /// Ends every enrol-only session of the account, such as when enrolment is finished.
+    /// </summary>
+    /// <returns>How many sessions were ended.</returns>
+    public Task<int> EndEnrolOnlyAsync(long accountId, CancellationToken cancellationToken) =>
+        context.Sessions
+            .Where(s => s.AccountId == accountId && s.EnrolOnly)
+            .ExecuteDeleteAsync(cancellationToken);
+
+    /// <summary>
     /// Ends every session of the account except <paramref name="keptSessionId"/>, such as the
     /// one the request came with.
     /// </summary>

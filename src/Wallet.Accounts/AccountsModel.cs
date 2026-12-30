@@ -14,4 +14,11 @@ public static class AccountsModel
         ArgumentNullException.ThrowIfNull(modelBuilder);
         modelBuilder.ApplyConfiguration(new SessionMapping());
     }
+
+    /// <summary>Maps the <c>recovery_code</c> table, as <see cref="AccountsDbContext"/> does.</summary>
+    public static void ApplyRecoveryCodes(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        modelBuilder.ApplyConfiguration(new RecoveryCodeMapping());
+    }
 }

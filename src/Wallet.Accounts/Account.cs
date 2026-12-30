@@ -25,6 +25,19 @@ public sealed class Account : IdentityUser<long>
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>
+    /// The authenticator app's secret, encrypted with Data Protection (ADR 0010), from the
+    /// start of enrolment on. Null until enrolment starts. Whether enrolment is finished is
+    /// <see cref="IdentityUser{TKey}.TwoFactorEnabled"/>.
+    /// </summary>
+    public string? AuthenticatorSecret { get; private set; }
+
+    /// <summary>
+    /// The 30-second step of the last authenticator code accepted, so that a code is used
+    /// only once (ADR 0010). Null until a code is accepted.
+    /// </summary>
+    public long? AuthenticatorLastStep { get; private set; }
+
+    /// <summary>
     /// When the password in <see cref="IdentityUser{TKey}.PasswordHash"/> stops being valid,
     /// by the app's clock. Null when it does not end, or when there is no password.
     /// </summary>

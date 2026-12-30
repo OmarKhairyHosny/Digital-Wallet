@@ -63,7 +63,7 @@ public sealed class HolderSignIn(
 
         if (!passwordIsRight)
         {
-            await CountWrongTryAsync(account.Id, now, cancellationToken);
+            await WrongTries.CountAsync(context, account.Id, now, cancellationToken);
             return SignInResult.Refused;
         }
 
@@ -84,23 +84,4 @@ public sealed class HolderSignIn(
 
     private bool Verify(string hash, SensitiveValue? password) =>
         hasher.VerifyHashedPassword(null!, hash, password?.Reveal() ?? string.Empty) != PasswordVerificationResult.Failed;
-
-    // One statement, so the database's row lock counts tries sent at the same instant one
-    // after another. The fifth starts the lock and sets the count back to zero; a try that
-    // arrives once the lock has begun changes nothing.
-    private Task<int> CountWrongTryAsync(long accountId, DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        var lockEnds = now + LockDuration;
-        return context.Accounts
-            .Where(a => a.Id == accountId && (a.LockoutEnd == null || a.LockoutEnd <= now))
-            .ExecuteUpdateAsync(
-                set => set
-                    .SetProperty(
-                        a => a.LockoutEnd,
-                        a => a.AccessFailedCount + 1 >= WrongTriesBeforeLock ? (DateTimeOffset?)lockEnds : a.LockoutEnd)
-                    .SetProperty(
-                        a => a.AccessFailedCount,
-                        a => a.AccessFailedCount + 1 >= WrongTriesBeforeLock ? 0 : a.AccessFailedCount + 1),
-                cancellationToken);
-    }
 }

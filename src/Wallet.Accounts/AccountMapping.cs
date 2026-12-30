@@ -48,9 +48,15 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Property(a => a.AccessFailedCount).HasColumnName("access_failed_count");
         account.Property(a => a.LockoutEnd).HasColumnName("lockout_end");
 
+        // The authenticator app (ADR 0010): its secret, encrypted with Data Protection; whether
+        // enrolment is finished; and the step of the last code accepted, so none is used twice.
+        account.Property(a => a.AuthenticatorSecret).HasColumnName("authenticator_secret");
+        account.Property(a => a.TwoFactorEnabled).HasColumnName("two_factor_enabled");
+        account.Property(a => a.AuthenticatorLastStep).HasColumnName("authenticator_last_step");
+
         // Sign-up collects no email address and no phone number, so there are no columns
         // for them (BRD 3.1). The rest of Identity's columns arrive with the tickets that
-        // use them, such as authenticator apps.
+        // use them.
         account.Ignore(a => a.NormalizedUserName);
         account.Ignore(a => a.Email);
         account.Ignore(a => a.NormalizedEmail);
@@ -59,7 +65,6 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Ignore(a => a.PhoneNumberConfirmed);
         account.Ignore(a => a.SecurityStamp);
         account.Ignore(a => a.ConcurrencyStamp);
-        account.Ignore(a => a.TwoFactorEnabled);
         account.Ignore(a => a.LockoutEnabled);
     }
 
