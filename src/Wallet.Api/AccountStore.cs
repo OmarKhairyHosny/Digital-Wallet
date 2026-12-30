@@ -56,6 +56,8 @@ internal static class AccountsIdentity
 
         services.AddSingleton<ILookupNormalizer, UsernameNormalizer>();
         services.AddScoped<HolderSignUp>();
+        services.AddScoped<SessionStore>();
+        services.AddScoped<HolderSignIn>();
     }
 }
 
