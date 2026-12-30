@@ -20,6 +20,8 @@ The apps and the tests read their settings from environment variables. `.env.exa
 | ---- | ------- | ------------------ |
 | Start the database (PostgreSQL 18) | `docker compose up -d` | It starts it |
 | Run the migrations | `dotnet run --project src/Wallet.Admin -- migrate` | Yes |
+| Create an Operator | `dotnet run --project src/Wallet.Admin -- create-operator <name>` | Yes |
+| Remove an Operator | `dotnet run --project src/Wallet.Admin -- remove-operator <name>` | Yes |
 | Run the wallet | `dotnet run --project src/Wallet.Api` | Yes |
 | Run the Funding Source simulator | `dotnet run --project src/FundingSource.Simulator` | No |
 | Run the unit tests | `dotnet test --project tests/Wallet.UnitTests/Wallet.UnitTests.csproj` | No |
