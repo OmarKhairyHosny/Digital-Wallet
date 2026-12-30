@@ -8,7 +8,8 @@ namespace Wallet.Database.Migrations;
 /// <summary>
 /// What the <c>Wallet.Admin</c> commands that create and remove an Operator need (stories 32,
 /// 35 and 36). A password is kept only as the hash Identity's password hasher makes (ADR 0010),
-/// with the time it stops being valid, by the app's clock (ADR 0014), and whether it must be
+/// in the <c>password_hash</c> column that <c>AddAccountPasswordHash</c> adds, with the time it
+/// stops being valid, by the app's clock (ADR 0014), and whether it must be
 /// changed. A removed account keeps its row and its name, holds no password, stays removed,
 /// and the database refuses it a session, for every writer (ADR 0013).
 /// </summary>
@@ -28,12 +29,6 @@ public partial class AddOperatorPasswordAndRemoval : Migration
             name: "password_expires_at",
             table: "account",
             type: "timestamp with time zone",
-            nullable: true);
-
-        migrationBuilder.AddColumn<string>(
-            name: "password_hash",
-            table: "account",
-            type: "text",
             nullable: true);
 
         migrationBuilder.AddColumn<DateTimeOffset>(
@@ -126,10 +121,6 @@ public partial class AddOperatorPasswordAndRemoval : Migration
 
         migrationBuilder.DropColumn(
             name: "password_expires_at",
-            table: "account");
-
-        migrationBuilder.DropColumn(
-            name: "password_hash",
             table: "account");
 
         migrationBuilder.DropColumn(
