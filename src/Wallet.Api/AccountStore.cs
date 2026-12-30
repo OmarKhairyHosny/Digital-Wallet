@@ -60,6 +60,7 @@ internal static class AccountsIdentity
         services.AddScoped<HolderSignIn>();
         services.AddSingleton<IAuthenticatorSecretProtector, AuthenticatorSecretProtector>();
         services.AddScoped<HolderEnrolment>();
+        services.AddScoped<HolderDisplayName>();
     }
 }
 
