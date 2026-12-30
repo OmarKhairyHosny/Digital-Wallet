@@ -13,20 +13,25 @@ public sealed record SignInResult(StartedSession? Session, bool EnrolmentRequire
 }
 
 /// <summary>
-/// A Holder signs in with the Username and the password (BRD 3.1, ADR 0010). A wrong name, a
-/// wrong password, a locked account and an Operator are refused alike, and an unknown name
-/// costs the same password-hashing work as a known one. Five wrong passwords in a row lock
-/// sign-in for 15 minutes by the app's clock (ADR 0014); tries during the lock do not make it
-/// longer, and after it the count starts again. Identity's own lockout reads the system
-/// time, so it stays off and the count is kept here.
+/// A Holder signs in with the Username and the password (BRD 3.1, ADR 0010). A Holder who has
+/// not enrolled an authenticator app gets a session that can only enrol. A Holder who has
+/// enrolled also gives one second factor, either a <c>code</c> from the app or a
+/// <c>recoveryCode</c>, and gets a full session; each code works once. A wrong name, a wrong
+/// password, a wrong or missing code, both kinds of code at once, a locked account and an
+/// Operator are refused alike, and an unknown name costs the same password-hashing work as a
+/// known one. Wrong passwords and wrong codes share one count: five in a row lock sign-in for
+/// 15 minutes by the app's clock (ADR 0014); tries during the lock do not make it longer, and
+/// after it the count starts again. Only a complete sign-in sets the count back to zero.
+/// Identity's own lockout reads the system time, so it stays off and the count is kept here.
 /// </summary>
 public sealed class HolderSignIn(
     AccountsDbContext context,
     IPasswordHasher<Account> hasher,
+    IAuthenticatorSecretProtector protector,
     SessionStore sessions,
     TimeProvider clock)
 {
-    /// <summary>How many wrong passwords in a row lock sign-in.</summary>
+    /// <summary>How many wrong passwords or codes in a row lock sign-in.</summary>
     public const int WrongTriesBeforeLock = 5;
 
     /// <summary>How long sign-in stays locked.</summary>
@@ -37,13 +42,27 @@ public sealed class HolderSignIn(
     private static readonly Lazy<string> StandInHash = new(() =>
         new PasswordHasher<Account>().HashPassword(null!, "stand-in for an unknown name"));
 
-    public async Task<SignInResult> SignInAsync(string? username, SensitiveValue? password, CancellationToken cancellationToken)
+    public async Task<SignInResult> SignInAsync(
+        string? username,
+        SensitiveValue? password,
+        SensitiveValue? code,
+        SensitiveValue? recoveryCode,
+        CancellationToken cancellationToken)
     {
         var account = Username.TryNormalize(username, out var name)
             ? await context.Accounts
                 .AsNoTracking()
                 .Where(a => a.UserName == name)
-                .Select(a => new { a.Id, a.Kind, a.PasswordHash, a.LockoutEnd })
+                .Select(a => new
+                {
+                    a.Id,
+                    a.Kind,
+                    a.PasswordHash,
+                    a.LockoutEnd,
+                    a.TwoFactorEnabled,
+                    a.AuthenticatorSecret,
+                    a.AuthenticatorLastStep,
+                })
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
 
@@ -56,31 +75,108 @@ public sealed class HolderSignIn(
         }
 
         var now = clock.GetUtcNow();
-        if (account!.LockoutEnd > now)
+        if (WrongTries.IsLocked(account!.LockoutEnd, now))
         {
             return SignInResult.Refused;
         }
 
-        if (!passwordIsRight)
+        // A Holder who has enrolled gives exactly one second factor; one who has not, none.
+        // Anything else, like a wrong password, counts as a wrong try and tells nothing.
+        var factorsGiven = (code is null ? 0 : 1) + (recoveryCode is null ? 0 : 1);
+        var factorsWanted = account.TwoFactorEnabled ? 1 : 0;
+        if (!passwordIsRight || factorsGiven != factorsWanted)
         {
             await WrongTries.CountAsync(context, account.Id, now, cancellationToken);
             return SignInResult.Refused;
         }
 
-        // The count goes back to zero, unless a lock began since the read above.
-        var reset = await context.Accounts
-            .Where(a => a.Id == account.Id && (a.LockoutEnd == null || a.LockoutEnd <= now))
-            .ExecuteUpdateAsync(set => set.SetProperty(a => a.AccessFailedCount, 0), cancellationToken);
-        if (reset == 0)
+        if (!account.TwoFactorEnabled)
         {
-            return SignInResult.Refused;
+            if (!await ResetCountAsync(account.Id, now, cancellationToken))
+            {
+                return SignInResult.Refused;
+            }
+
+            var enrolOnly = await sessions.StartAsync(account.Id, enrolOnly: true, cancellationToken);
+            return new SignInResult(enrolOnly, EnrolmentRequired: true);
         }
 
-        // No Holder has enrolled an authenticator app yet, so every session can only enrol.
-        const bool enrolmentRequired = true;
-        var session = await sessions.StartAsync(account.Id, enrolOnly: enrolmentRequired, cancellationToken);
-        return new SignInResult(session, enrolmentRequired);
+        var full = code is not null
+            ? await SignInWithCodeAsync(account.Id, account.AuthenticatorSecret!, account.AuthenticatorLastStep, code, now, cancellationToken)
+            : await SignInWithRecoveryCodeAsync(account.Id, recoveryCode!, now, cancellationToken);
+        return full is null ? SignInResult.Refused : new SignInResult(full, EnrolmentRequired: false);
     }
+
+    // The code is used up, the count set back to zero and the session started at once. The
+    // step is written only if it is later than the last one used, so of two sign-ins with the
+    // same code at the same instant the database's row lock lets exactly one through.
+    private async Task<StartedSession?> SignInWithCodeAsync(
+        long accountId, string storedSecret, long? lastUsedStep, SensitiveValue code, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (!AuthenticatorCode.TryMatch(protector.Unprotect(storedSecret), code, now, lastUsedStep, out var step))
+        {
+            await WrongTries.CountAsync(context, accountId, now, cancellationToken);
+            return null;
+        }
+
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var used = await context.Accounts
+            .Where(a => a.Id == accountId
+                && a.TwoFactorEnabled
+                && a.AuthenticatorSecret == storedSecret
+                && (a.LockoutEnd == null || a.LockoutEnd <= now)
+                && (a.AuthenticatorLastStep == null || a.AuthenticatorLastStep < step))
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(a => a.AuthenticatorLastStep, step)
+                    .SetProperty(a => a.AccessFailedCount, 0),
+                cancellationToken);
+        if (used == 0)
+        {
+            return null;
+        }
+
+        var session = await sessions.StartAsync(accountId, enrolOnly: false, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return session;
+    }
+
+    // The recovery code's row is deleted, the count set back to zero and the session started
+    // at once. The delete takes the row's lock, so of two sign-ins with the same recovery code
+    // at the same instant only one deletes it.
+    private async Task<StartedSession?> SignInWithRecoveryCodeAsync(
+        long accountId, SensitiveValue recoveryCode, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var hash = RecoveryCodes.Hash(recoveryCode);
+        await using (var transaction = await context.Database.BeginTransactionAsync(cancellationToken))
+        {
+            var deleted = await context.RecoveryCodes
+                .Where(c => c.AccountId == accountId && c.CodeHash == hash)
+                .ExecuteDeleteAsync(cancellationToken);
+            if (deleted == 1)
+            {
+                // A lock begun since the account was read rolls the delete back, so the code
+                // still works after the lock.
+                if (!await ResetCountAsync(accountId, now, cancellationToken))
+                {
+                    return null;
+                }
+
+                var session = await sessions.StartAsync(accountId, enrolOnly: false, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return session;
+            }
+        }
+
+        await WrongTries.CountAsync(context, accountId, now, cancellationToken);
+        return null;
+    }
+
+    // The count goes back to zero, unless a lock began since the account was read.
+    private async Task<bool> ResetCountAsync(long accountId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        await context.Accounts
+            .Where(a => a.Id == accountId && (a.LockoutEnd == null || a.LockoutEnd <= now))
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.AccessFailedCount, 0), cancellationToken) == 1;
 
     private bool Verify(string hash, SensitiveValue? password) =>
         hasher.VerifyHashedPassword(null!, hash, password?.Reveal() ?? string.Empty) != PasswordVerificationResult.Failed;
