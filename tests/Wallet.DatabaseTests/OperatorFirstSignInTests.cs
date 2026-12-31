@@ -159,6 +159,29 @@ public sealed class OperatorFirstSignInTests(MigratedDatabase database) : IClass
     }
 
     [Fact]
+    public async Task Setting_the_first_password_ends_every_other_session_opened_with_the_one_time_password()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new MovableClock(Start);
+        await using var app = await StartAsync(clock, cancellationToken);
+        using var client = ClientFor(app);
+        var (name, oneTimePassword) = await CreateOperatorAsync(clock, cancellationToken);
+        var other = await SignInForTokenAsync(client, name, oneTimePassword, cancellationToken);
+        var kept = await SignInForTokenAsync(client, name, oneTimePassword, cancellationToken);
+
+        await SetPasswordAsync(client, kept, oneTimePassword, cancellationToken);
+
+        // The other session can no longer enrol an authenticator app on the account.
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, HttpMethod.Post, StartPath, other, null, cancellationToken));
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            await StatusAsync(client, HttpMethod.Post, ConfirmPath, other, new Dictionary<string, string> { ["code"] = "123456" }, cancellationToken));
+
+        // The session the password was set with stays usable for enrolment.
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, HttpMethod.Post, StartPath, kept, null, cancellationToken));
+    }
+
+    [Fact]
     public async Task An_Operator_who_set_a_password_and_stopped_before_enrolling_gets_an_enrol_only_session_again()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

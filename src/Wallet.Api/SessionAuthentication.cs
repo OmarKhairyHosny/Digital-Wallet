@@ -30,6 +30,10 @@ internal sealed class SessionAuthentication(
     public static long AccountIdOf(ClaimsPrincipal user) =>
         long.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!, NumberStyles.None, CultureInfo.InvariantCulture);
 
+    /// <summary>The ID of the session the request came with, from the claim this scheme puts on it.</summary>
+    public static long SessionIdOf(ClaimsPrincipal user) =>
+        long.Parse(user.FindFirstValue(SessionIdClaim)!, NumberStyles.None, CultureInfo.InvariantCulture);
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var header = Request.Headers.Authorization.ToString();

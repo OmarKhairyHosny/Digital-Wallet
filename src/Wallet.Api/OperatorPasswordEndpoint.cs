@@ -5,7 +5,8 @@ namespace Wallet.Api;
 
 /// <summary>
 /// An Operator's first password (stories 33 and 34), in the Operator area and open to an
-/// enrol-only session, which stays usable for enrolment next. The new password breaking the
+/// enrol-only session, which stays usable for enrolment next; every other session of the
+/// Operator ends. The new password breaking the
 /// rule of sign-up is the Rejection <see cref="RejectionCode.PasswordInvalid"/>; a wrong
 /// current password is <see cref="RejectionCode.CurrentCredentialsInvalid"/>. An Operator who
 /// has already set a password is refused with 403: changing it later is another ticket.
@@ -18,7 +19,9 @@ internal static class OperatorPasswordEndpoint
         OperatorPasswordRequest request, ClaimsPrincipal user, OperatorFirstPassword firstPassword, CancellationToken cancellationToken)
     {
         var outcome = await firstPassword.SetAsync(
-            SessionAuthentication.AccountIdOf(user), request.CurrentPassword, request.NewPassword, cancellationToken);
+            SessionAuthentication.AccountIdOf(user),
+            SessionAuthentication.SessionIdOf(user),
+            request.CurrentPassword, request.NewPassword, cancellationToken);
         return outcome switch
         {
             FirstPasswordOutcome.Done => Results.NoContent(),

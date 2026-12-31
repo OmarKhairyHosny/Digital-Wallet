@@ -28,13 +28,20 @@ public enum FirstPasswordOutcome
 /// current password and no code, since none exists yet. The new password follows the rule of
 /// sign-up (<see cref="Password"/>). A wrong current password counts towards the sign-in lock
 /// that <see cref="AccountSignIn"/> keeps; while the lock lasts a right one is refused too.
-/// The session it came with stays usable, so enrolment comes next. Times come from the app's
+/// The session it came with stays usable, so enrolment comes next; every other session of the
+/// account ends in the same transaction as the password is set. Times come from the app's
 /// clock (ADR 0014).
 /// </summary>
-public sealed class OperatorFirstPassword(AccountsDbContext context, IPasswordHasher<Account> hasher, TimeProvider clock)
+public sealed class OperatorFirstPassword(
+    AccountsDbContext context, IPasswordHasher<Account> hasher, SessionStore sessions, TimeProvider clock)
 {
+    /// <param name="keptSessionId">The session the request came with: the one that stays.</param>
     public async Task<FirstPasswordOutcome> SetAsync(
-        long accountId, SensitiveValue? currentPassword, SensitiveValue? newPassword, CancellationToken cancellationToken)
+        long accountId,
+        long keptSessionId,
+        SensitiveValue? currentPassword,
+        SensitiveValue? newPassword,
+        CancellationToken cancellationToken)
     {
         var account = await context.Accounts
             .AsNoTracking()
@@ -67,6 +74,7 @@ public sealed class OperatorFirstPassword(AccountsDbContext context, IPasswordHa
         }
 
         var newHash = hasher.HashPassword(null!, newPassword!.Reveal());
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
         // The same conditions as read above, so a one-time password replaced, a lock begun,
         // a removal or another first password set since then leaves everything as it is.
@@ -82,6 +90,15 @@ public sealed class OperatorFirstPassword(AccountsDbContext context, IPasswordHa
                     .SetProperty(a => a.PasswordExpiresAt, (DateTimeOffset?)null)
                     .SetProperty(a => a.MustChangePassword, false),
                 cancellationToken);
-        return changed == 1 ? FirstPasswordOutcome.Done : FirstPasswordOutcome.WrongCurrentPassword;
+        if (changed != 1)
+        {
+            return FirstPasswordOutcome.WrongCurrentPassword;
+        }
+
+        // Any other session was opened with the one-time password, by whoever had it: it ends
+        // with the password, so only the session that set the new one can enrol.
+        await sessions.EndAllExceptAsync(accountId, keptSessionId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return FirstPasswordOutcome.Done;
     }
 }
