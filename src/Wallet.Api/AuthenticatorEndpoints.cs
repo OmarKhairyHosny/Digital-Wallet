@@ -5,9 +5,10 @@ using Wallet.Accounts;
 namespace Wallet.Api;
 
 /// <summary>
-/// Enrolling an authenticator app (BRD 3.1, ADR 0010), in the Holder area and open to an
-/// enrol-only session. An account that has already enrolled is refused with 403: changing
-/// the app is a later ticket. A wrong code is the Rejection
+/// Enrolling an authenticator app (BRD 3.1, ADR 0010), open to an enrol-only session. The
+/// same two endpoints are in the Holder area and, under <c>/operator</c>, in the Operator
+/// area (ADR 0011). An account that has already enrolled is refused with 403: changing the
+/// app is a later ticket. So is an Operator who has not yet replaced the one-time password. A wrong code is the Rejection
 /// <see cref="RejectionCode.CurrentCredentialsInvalid"/>.
 /// </summary>
 internal static class AuthenticatorEndpoints
@@ -16,7 +17,11 @@ internal static class AuthenticatorEndpoints
 
     public const string ConfirmPath = "/authenticator/confirm";
 
-    public static async Task<IResult> StartAsync(ClaimsPrincipal user, HolderEnrolment enrolment, CancellationToken cancellationToken)
+    public const string OperatorStartPath = "/operator" + StartPath;
+
+    public const string OperatorConfirmPath = "/operator" + ConfirmPath;
+
+    public static async Task<IResult> StartAsync(ClaimsPrincipal user, AuthenticatorEnrolment enrolment, CancellationToken cancellationToken)
     {
         var started = await enrolment.StartAsync(SessionAuthentication.AccountIdOf(user), cancellationToken);
         return started.Outcome switch
@@ -27,7 +32,7 @@ internal static class AuthenticatorEndpoints
     }
 
     public static async Task<IResult> ConfirmAsync(
-        ConfirmRequest request, ClaimsPrincipal user, HolderEnrolment enrolment, CancellationToken cancellationToken)
+        ConfirmRequest request, ClaimsPrincipal user, AuthenticatorEnrolment enrolment, CancellationToken cancellationToken)
     {
         var confirmed = await enrolment.ConfirmAsync(SessionAuthentication.AccountIdOf(user), request.Code, cancellationToken);
         return confirmed.Outcome switch

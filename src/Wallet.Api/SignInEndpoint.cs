@@ -3,15 +3,17 @@ using Wallet.Accounts;
 namespace Wallet.Api;
 
 /// <summary>
-/// Sign-in (BRD 3.1, ADRs 0010, 0011): a Holder gives the Username, the password and, once
-/// enrolled, one code from the authenticator app or one recovery code, and gets a session token. It is outside both areas, since the person has no session yet. Every
-/// refusal is the same 401, whatever its reason.
+/// Sign-in (BRD 3.1, ADRs 0010, 0011): a Holder or an Operator gives the name, the password
+/// (an Operator's one-time password at the first sign-in) and, once enrolled, one code from
+/// the authenticator app or one recovery code, and gets a session token. It is outside both
+/// areas, since the person has no session yet. Every refusal is the same 401, whatever its
+/// reason.
 /// </summary>
 internal static class SignInEndpoint
 {
     public const string Path = "/sign-in";
 
-    public static async Task<IResult> AnswerAsync(SignInRequest request, HolderSignIn signIn, CancellationToken cancellationToken)
+    public static async Task<IResult> AnswerAsync(SignInRequest request, AccountSignIn signIn, CancellationToken cancellationToken)
     {
         var result = await signIn.SignInAsync(request.Username, request.Password, request.Code, request.RecoveryCode, cancellationToken);
         if (result.Session is not { } session)
@@ -25,8 +27,8 @@ internal static class SignInEndpoint
 }
 
 /// <summary>
-/// What a Holder sends to sign in. The Username matches in any mix of capitals. A Holder who
-/// has enrolled sends one of <see cref="Code"/> and <see cref="RecoveryCode"/>, never both.
+/// What a Holder or an Operator sends to sign in. The name matches in any mix of capitals.
+/// Someone who has enrolled sends one of <see cref="Code"/> and <see cref="RecoveryCode"/>, never both.
 /// </summary>
 internal sealed record SignInRequest(string? Username, SensitiveValue? Password, SensitiveValue? Code, SensitiveValue? RecoveryCode);
 
