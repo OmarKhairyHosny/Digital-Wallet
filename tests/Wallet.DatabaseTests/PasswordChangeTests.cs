@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Wallet.Accounts;
@@ -274,6 +275,87 @@ public sealed class PasswordChangeTests(MigratedDatabase database) : IClassFixtu
         Assert.Equal(HttpStatusCode.OK, (await SignInResponseStatusAsync(client, name, HolderPassword, cancellationToken)));
     }
 
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task A_sign_in_with_a_code_that_checked_the_old_password_before_a_change_starts_no_session(string kind)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new MovableClock(Start);
+        await using var app = await StartAsync(clock, cancellationToken);
+        using var client = ClientFor(app);
+        var person = await FullPersonAsync(kind, client, clock, cancellationToken);
+        clock.Advance(AuthenticatorCode.Step);
+        var code = CodeFor(person.Secret, clock);
+
+        // The change, made with a recovery code so the sign-in's code stays unused, commits
+        // after the sign-in has read and checked the old password: it asks the clock right after.
+        var result = await SignInOverlappingAChangeAsync(
+            app, clock, person, code, null, () => ChangeAsync(
+                client, person, person.Token, person.Password, ChangedPassword, recoveryCode: person.RecoveryCodes[0], cancellationToken: cancellationToken),
+            cancellationToken);
+
+        Assert.Null(result.Session);
+        Assert.Equal(HttpStatusCode.OK, await SessionsStatusAsync(client, person, person.Token, cancellationToken));
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task A_sign_in_with_a_recovery_code_that_checked_the_old_password_before_a_change_starts_no_session(string kind)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new MovableClock(Start);
+        await using var app = await StartAsync(clock, cancellationToken);
+        using var client = ClientFor(app);
+        var person = await FullPersonAsync(kind, client, clock, cancellationToken);
+        clock.Advance(AuthenticatorCode.Step);
+        var code = CodeFor(person.Secret, clock);
+        var recoveryCode = person.RecoveryCodes[0];
+
+        var result = await SignInOverlappingAChangeAsync(
+            app, clock, person, null, recoveryCode, () => ChangeAsync(
+                client, person, person.Token, person.Password, ChangedPassword, code: code, cancellationToken: cancellationToken),
+            cancellationToken);
+
+        Assert.Null(result.Session);
+
+        // The refused sign-in did not use up the recovery code: it still works with the new password.
+        using var signIn = await SignInWithRecoveryCodeAsync(client, person.Username, ChangedPassword, recoveryCode, cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
+    }
+
+    // Signs the person in with the old password and the given second factor, straight through
+    // AccountSignIn, and makes the change right after the sign-in has checked the password.
+    private async Task<Wallet.Accounts.SignInResult> SignInOverlappingAChangeAsync(
+        WebApplication app,
+        MovableClock clock,
+        Person person,
+        string? code,
+        string? recoveryCode,
+        Func<Task<HttpResponseMessage>> change,
+        CancellationToken cancellationToken)
+    {
+        var overlapping = new HookedClock(clock.GetUtcNow(), () =>
+        {
+            // On the thread pool, so waiting here does not hold up the test's own context.
+            using var changed = Task.Run(change).GetAwaiter().GetResult();
+            Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        });
+
+        await using var context = database.CreateAccountsContext();
+        var signIn = new AccountSignIn(
+            context,
+            new PasswordHasher<Account>(),
+            app.Services.GetRequiredService<IAuthenticatorSecretProtector>(),
+            new SessionStore(context, overlapping),
+            overlapping);
+        return await signIn.SignInAsync(
+            person.Username,
+            new SensitiveValue(person.Password),
+            code is null ? null : new SensitiveValue(code),
+            recoveryCode is null ? null : new SensitiveValue(recoveryCode),
+            cancellationToken);
+    }
+
     /// <summary>A person with a full session, what they need to sign in again, and their recovery codes.</summary>
     private sealed record Person(
         string Username, string Password, string Secret, IReadOnlyList<string> RecoveryCodes, string Token, string PasswordPath, string SessionsPath);
@@ -488,5 +570,17 @@ public sealed class PasswordChangeTests(MigratedDatabase database) : IClassFixtu
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan by) => _now += by;
+    }
+
+    /// <summary>A clock that stands still and runs an action the first time it is asked.</summary>
+    private sealed class HookedClock(DateTimeOffset now, Action onFirstRead) : TimeProvider
+    {
+        private Action? _pending = onFirstRead;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref _pending, null)?.Invoke();
+            return now;
+        }
     }
 }
