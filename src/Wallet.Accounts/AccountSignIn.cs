@@ -101,8 +101,9 @@ public sealed class AccountSignIn(
         }
 
         var full = code is not null
-            ? await SignInWithCodeAsync(account.Id, account.AuthenticatorSecret!, account.AuthenticatorLastStep, code, now, cancellationToken)
-            : await SignInWithRecoveryCodeAsync(account.Id, recoveryCode!, now, cancellationToken);
+            ? await SignInWithCodeAsync(
+                account.Id, account.PasswordHash!, account.AuthenticatorSecret!, account.AuthenticatorLastStep, code, now, cancellationToken)
+            : await SignInWithRecoveryCodeAsync(account.Id, account.PasswordHash!, recoveryCode!, now, cancellationToken);
         return full is null ? SignInResult.Refused : new SignInResult(full, EnrolmentRequired: false);
     }
 
@@ -134,9 +135,17 @@ public sealed class AccountSignIn(
 
     // The code is used up, the count set back to zero and the session started at once. The
     // step is written only if it is later than the last one used, so of two sign-ins with the
-    // same code at the same instant the database's row lock lets exactly one through.
+    // same code at the same instant the database's row lock lets exactly one through. As for
+    // an enrol-only session, it happens only while the password is still the one just checked,
+    // so a sign-in that overlaps a password change starts no session that outlives the change.
     private async Task<StartedSession?> SignInWithCodeAsync(
-        long accountId, string storedSecret, long? lastUsedStep, SensitiveValue code, DateTimeOffset now, CancellationToken cancellationToken)
+        long accountId,
+        string checkedHash,
+        string storedSecret,
+        long? lastUsedStep,
+        SensitiveValue code,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
         if (!AuthenticatorCode.TryMatch(protector.Unprotect(storedSecret), code, now, lastUsedStep, out var step))
         {
@@ -147,6 +156,7 @@ public sealed class AccountSignIn(
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
         var used = await context.Accounts
             .Where(a => a.Id == accountId
+                && a.PasswordHash == checkedHash
                 && a.TwoFactorEnabled
                 && a.AuthenticatorSecret == storedSecret
                 && (a.LockoutEnd == null || a.LockoutEnd <= now)
@@ -170,7 +180,7 @@ public sealed class AccountSignIn(
     // at once. The delete takes the row's lock, so of two sign-ins with the same recovery code
     // at the same instant only one deletes it.
     private async Task<StartedSession?> SignInWithRecoveryCodeAsync(
-        long accountId, SensitiveValue recoveryCode, DateTimeOffset now, CancellationToken cancellationToken)
+        long accountId, string checkedHash, SensitiveValue recoveryCode, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var hash = RecoveryCodes.Hash(recoveryCode);
         await using (var transaction = await context.Database.BeginTransactionAsync(cancellationToken))
@@ -180,9 +190,9 @@ public sealed class AccountSignIn(
                 .ExecuteDeleteAsync(cancellationToken);
             if (deleted == 1)
             {
-                // A lock begun since the account was read rolls the delete back, so the code
-                // still works after the lock.
-                if (!await ResetCountAsync(accountId, now, cancellationToken))
+                // A lock begun, or a password changed, since the account was read rolls the
+                // delete back, so the code still works after the lock or with the new password.
+                if (!await ResetCountAsync(accountId, checkedHash, now, cancellationToken))
                 {
                     return null;
                 }
@@ -197,10 +207,14 @@ public sealed class AccountSignIn(
         return null;
     }
 
-    // The count goes back to zero, unless a lock began since the account was read.
-    private async Task<bool> ResetCountAsync(long accountId, DateTimeOffset now, CancellationToken cancellationToken) =>
+    // The count goes back to zero, unless a lock began or the password changed since the
+    // account was read.
+    private async Task<bool> ResetCountAsync(
+        long accountId, string checkedHash, DateTimeOffset now, CancellationToken cancellationToken) =>
         await context.Accounts
-            .Where(a => a.Id == accountId && (a.LockoutEnd == null || a.LockoutEnd <= now))
+            .Where(a => a.Id == accountId
+                && a.PasswordHash == checkedHash
+                && (a.LockoutEnd == null || a.LockoutEnd <= now))
             .ExecuteUpdateAsync(set => set.SetProperty(a => a.AccessFailedCount, 0), cancellationToken) == 1;
 
     // A password with an end of validity, such as an Operator's one-time password, works
