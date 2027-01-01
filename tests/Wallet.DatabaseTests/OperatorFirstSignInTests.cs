@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Wallet.Accounts;
@@ -156,6 +158,64 @@ public sealed class OperatorFirstSignInTests(MigratedDatabase database) : IClass
         Assert.Equal(
             HttpStatusCode.Forbidden,
             await StatusAsync(client, HttpMethod.Put, PasswordPath, enrolOnly, PasswordBody(NewPassword, "another horse battery"), cancellationToken));
+    }
+
+    [Fact]
+    public async Task The_one_time_password_as_the_new_password_is_Rejected_and_changes_nothing()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new MovableClock(Start);
+        await using var app = await StartAsync(clock, cancellationToken);
+        using var client = ClientFor(app);
+        var (name, oneTimePassword) = await CreateOperatorAsync(clock, cancellationToken);
+        var enrolOnly = await SignInForTokenAsync(client, name, oneTimePassword, cancellationToken);
+
+        using (var same = await SendAsync(client, HttpMethod.Put, PasswordPath, enrolOnly, PasswordBody(oneTimePassword, oneTimePassword), cancellationToken))
+        {
+            await AssertRejectedAsync(same, RejectionCode.PasswordInvalid, cancellationToken);
+        }
+
+        // Still the one-time password, with its end: after 24 hours it no longer works.
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(client, HttpMethod.Post, StartPath, enrolOnly, null, cancellationToken));
+        clock.Advance(OneTimePassword.Validity);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInStatusAsync(client, name, oneTimePassword, cancellationToken));
+    }
+
+    [Fact]
+    public async Task A_sign_in_with_the_one_time_password_that_overlaps_setting_the_first_password_starts_no_session()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new MovableClock(Start);
+        var (name, oneTimePassword) = await CreateOperatorAsync(clock, cancellationToken);
+        long accountId;
+        await using (var reader = database.CreateAccountsContext())
+        {
+            accountId = await reader.Accounts.Where(a => a.UserName == name).Select(a => a.Id).SingleAsync(cancellationToken);
+        }
+
+        // The first password is set, as OperatorFirstPassword sets it, after the sign-in has
+        // read and checked the one-time password: the sign-in asks the clock right after.
+        var newHash = new PasswordHasher<Account>().HashPassword(null!, NewPassword);
+        var overlapping = new HookedClock(Start, () =>
+        {
+            using var other = database.CreateAccountsContext();
+            var changed = other.Accounts
+                .Where(a => a.Id == accountId)
+                .ExecuteUpdate(set => set
+                    .SetProperty(a => a.PasswordHash, newHash)
+                    .SetProperty(a => a.PasswordExpiresAt, (DateTimeOffset?)null)
+                    .SetProperty(a => a.MustChangePassword, false));
+            Assert.Equal(1, changed);
+        });
+
+        await using var context = database.CreateAccountsContext();
+        var signIn = new AccountSignIn(
+            context, new PasswordHasher<Account>(), new UnusedProtector(), new SessionStore(context, overlapping), overlapping);
+        var result = await signIn.SignInAsync(name, new SensitiveValue(oneTimePassword), null, null, cancellationToken);
+
+        Assert.Null(result.Session);
+        await using var check = database.CreateAccountsContext();
+        Assert.Empty(await new SessionStore(check, new MovableClock(Start)).ListLiveAsync(accountId, cancellationToken));
     }
 
     [Fact]
@@ -565,5 +625,25 @@ public sealed class OperatorFirstSignInTests(MigratedDatabase database) : IClass
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan by) => _now += by;
+    }
+
+    /// <summary>A clock that stands still and runs an action the first time it is asked.</summary>
+    private sealed class HookedClock(DateTimeOffset now, Action onFirstRead) : TimeProvider
+    {
+        private Action? _pending = onFirstRead;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref _pending, null)?.Invoke();
+            return now;
+        }
+    }
+
+    /// <summary>For a sign-in that never reaches a code.</summary>
+    private sealed class UnusedProtector : IAuthenticatorSecretProtector
+    {
+        public string Protect(SensitiveValue secret) => throw new InvalidOperationException("Not used.");
+
+        public SensitiveValue Unprotect(string protectedSecret) => throw new InvalidOperationException("Not used.");
     }
 }

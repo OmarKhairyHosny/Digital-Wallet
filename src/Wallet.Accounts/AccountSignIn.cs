@@ -96,19 +96,40 @@ public sealed class AccountSignIn(
 
         if (!account.TwoFactorEnabled)
         {
-            if (!await ResetCountAsync(account.Id, now, cancellationToken))
-            {
-                return SignInResult.Refused;
-            }
-
-            var enrolOnly = await sessions.StartAsync(account.Id, enrolOnly: true, cancellationToken);
-            return new SignInResult(enrolOnly, EnrolmentRequired: true);
+            var enrolOnly = await StartEnrolOnlyAsync(account.Id, account.PasswordHash!, now, cancellationToken);
+            return enrolOnly is null ? SignInResult.Refused : new SignInResult(enrolOnly, EnrolmentRequired: true);
         }
 
         var full = code is not null
             ? await SignInWithCodeAsync(account.Id, account.AuthenticatorSecret!, account.AuthenticatorLastStep, code, now, cancellationToken)
             : await SignInWithRecoveryCodeAsync(account.Id, recoveryCode!, now, cancellationToken);
         return full is null ? SignInResult.Refused : new SignInResult(full, EnrolmentRequired: false);
+    }
+
+    // The count is set back to zero and the session started at once, and only while the
+    // password is still the one just checked and no app is enrolled. So a password replaced
+    // since the read above, such as an Operator's first password set while this sign-in used
+    // the one-time password, starts no session: the update either finds the new password and
+    // changes nothing, or holds the row until this session is saved, and the change that
+    // replaces the password then ends it with the account's other sessions.
+    private async Task<StartedSession?> StartEnrolOnlyAsync(
+        long accountId, string checkedHash, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var reset = await context.Accounts
+            .Where(a => a.Id == accountId
+                && a.PasswordHash == checkedHash
+                && !a.TwoFactorEnabled
+                && (a.LockoutEnd == null || a.LockoutEnd <= now))
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.AccessFailedCount, 0), cancellationToken);
+        if (reset != 1)
+        {
+            return null;
+        }
+
+        var session = await sessions.StartAsync(accountId, enrolOnly: true, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return session;
     }
 
     // The code is used up, the count set back to zero and the session started at once. The
