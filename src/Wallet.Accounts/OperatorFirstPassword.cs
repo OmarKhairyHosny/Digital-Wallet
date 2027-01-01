@@ -9,7 +9,10 @@ public enum FirstPasswordOutcome
     /// <summary>The new password is set and the one-time password no longer works.</summary>
     Done,
 
-    /// <summary>The new password breaks the password rule: nothing changed.</summary>
+    /// <summary>
+    /// The new password breaks the password rule, or is the one-time password itself: nothing
+    /// changed.
+    /// </summary>
     PasswordInvalid,
 
     /// <summary>
@@ -71,6 +74,12 @@ public sealed class OperatorFirstPassword(
         {
             await WrongTries.CountAsync(context, accountId, now, cancellationToken);
             return FirstPasswordOutcome.WrongCurrentPassword;
+        }
+
+        // The one-time password again would keep it working, with its end of validity gone.
+        if (string.Equals(newPassword!.Reveal(), currentPassword?.Reveal(), StringComparison.Ordinal))
+        {
+            return FirstPasswordOutcome.PasswordInvalid;
         }
 
         var newHash = hasher.HashPassword(null!, newPassword!.Reveal());
