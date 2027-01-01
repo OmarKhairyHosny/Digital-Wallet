@@ -76,6 +76,7 @@ public static class WalletApi
         var holderArea = v1.MapHolderArea();
         holderArea.MapGet(ProfileEndpoint.Path, ProfileEndpoint.AnswerAsync);
         holderArea.MapPut(DisplayNameEndpoint.Path, DisplayNameEndpoint.AnswerAsync);
+        holderArea.MapPut(PasswordEndpoint.Path, PasswordEndpoint.AnswerAsync);
         holderArea.MapPost(AuthenticatorEndpoints.StartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();
         holderArea.MapPost(AuthenticatorEndpoints.ConfirmPath, AuthenticatorEndpoints.ConfirmAsync).MarkOpenToEnrolment();
         holderArea.MapGet(SessionsEndpoints.Path, SessionsEndpoints.ListAsync);
@@ -83,6 +84,7 @@ public static class WalletApi
         holderArea.MapDelete(SessionsEndpoints.Path, SessionsEndpoints.EndAllAsync);
 
         // An Operator's first sign-in: the password first, then the same enrolment as a Holder's.
+        // With a full session, the same password endpoint changes the password.
         var operatorArea = v1.MapOperatorArea();
         operatorArea.MapPut(OperatorPasswordEndpoint.Path, OperatorPasswordEndpoint.AnswerAsync).MarkOpenToEnrolment();
         operatorArea.MapPost(AuthenticatorEndpoints.OperatorStartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();

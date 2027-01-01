@@ -15,12 +15,12 @@ public static class RejectionCode
     /// <summary>Sign-up and changing it: the Display Name does not follow the Display Name rules.</summary>
     public const string DisplayNameInvalid = "display-name-invalid";
 
-    /// <summary>Sign-up, or an Operator's first password: the password does not follow the password rules.</summary>
+    /// <summary>Sign-up, an Operator's first password, or changing it: the password does not follow the password rules.</summary>
     public const string PasswordInvalid = "password-invalid";
 
     /// <summary>
-    /// The password or the authenticator code given is wrong, or the account is locked
-    /// after too many wrong tries.
+    /// The password or the authenticator code or recovery code given is wrong, a second factor
+    /// is missing or both were given, or the account is locked after too many wrong tries.
     /// </summary>
     public const string CurrentCredentialsInvalid = "current-credentials-invalid";
 

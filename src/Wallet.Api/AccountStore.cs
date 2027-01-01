@@ -61,6 +61,8 @@ internal static class AccountsIdentity
         services.AddSingleton<IAuthenticatorSecretProtector, AuthenticatorSecretProtector>();
         services.AddScoped<AuthenticatorEnrolment>();
         services.AddScoped<OperatorFirstPassword>();
+        services.AddScoped<CurrentCredentials>();
+        services.AddScoped<PasswordChange>();
         services.AddScoped<HolderDisplayName>();
     }
 }
