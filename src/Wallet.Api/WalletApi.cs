@@ -75,6 +75,7 @@ public static class WalletApi
         // Every other endpoint goes in v1.MapHolderArea() or v1.MapOperatorArea() (Areas).
         var holderArea = v1.MapHolderArea();
         holderArea.MapGet(ProfileEndpoint.Path, ProfileEndpoint.AnswerAsync);
+        holderArea.MapPut(DisplayNameEndpoint.Path, DisplayNameEndpoint.AnswerAsync);
         holderArea.MapPost(AuthenticatorEndpoints.StartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();
         holderArea.MapPost(AuthenticatorEndpoints.ConfirmPath, AuthenticatorEndpoints.ConfirmAsync).MarkOpenToEnrolment();
         holderArea.MapGet(SessionsEndpoints.Path, SessionsEndpoints.ListAsync);
