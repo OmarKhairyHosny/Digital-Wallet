@@ -129,7 +129,7 @@ public sealed class EnrolmentTests(MigratedDatabase database) : IClassFixture<Mi
         var (secret, _) = await StartEnrolmentAsync(client, token, cancellationToken);
         var wrong = WrongCodeFor(secret, clock);
 
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock - 1; i++)
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock - 1; i++)
         {
             using var rejected = await ConfirmAsync(client, token, wrong, cancellationToken);
             await AssertRejectedAsync(rejected, cancellationToken);
@@ -139,7 +139,7 @@ public sealed class EnrolmentTests(MigratedDatabase database) : IClassFixture<Mi
         Assert.Equal(HttpStatusCode.OK, await SignInStatusAsync(client, name, cancellationToken));
 
         // The count started again at that sign-in, so five more lock the account.
-        for (var i = 0; i < HolderSignIn.WrongTriesBeforeLock; i++)
+        for (var i = 0; i < AccountSignIn.WrongTriesBeforeLock; i++)
         {
             using var rejected = await ConfirmAsync(client, token, wrong, cancellationToken);
             await AssertRejectedAsync(rejected, cancellationToken);
@@ -151,7 +151,7 @@ public sealed class EnrolmentTests(MigratedDatabase database) : IClassFixture<Mi
             await AssertRejectedAsync(rightWhileLocked, cancellationToken);
         }
 
-        clock.Advance(HolderSignIn.LockDuration);
+        clock.Advance(AccountSignIn.LockDuration);
         var freshToken = await SignInForTokenAsync(client, name, cancellationToken);
         using var right = await ConfirmAsync(client, freshToken, CodeFor(secret, clock), cancellationToken);
         Assert.Equal(HttpStatusCode.OK, right.StatusCode);

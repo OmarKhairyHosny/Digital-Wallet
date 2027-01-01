@@ -15,7 +15,7 @@ public static class RejectionCode
     /// <summary>Sign-up and changing it: the Display Name does not follow the Display Name rules.</summary>
     public const string DisplayNameInvalid = "display-name-invalid";
 
-    /// <summary>Sign-up: the password does not follow the password rules.</summary>
+    /// <summary>Sign-up, or an Operator's first password: the password does not follow the password rules.</summary>
     public const string PasswordInvalid = "password-invalid";
 
     /// <summary>

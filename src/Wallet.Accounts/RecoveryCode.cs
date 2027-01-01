@@ -5,7 +5,7 @@ namespace Wallet.Accounts;
 
 /// <summary>
 /// One recovery code of an account, kept as the SHA-256 hash of the code, never the code
-/// (ADR 0010). <see cref="HolderEnrolment"/> writes them; <see cref="HolderSignIn"/> deletes
+/// (ADR 0010). <see cref="AuthenticatorEnrolment"/> writes them; <see cref="AccountSignIn"/> deletes
 /// one when it is used, so each works once.
 /// </summary>
 internal sealed class RecoveryCode
