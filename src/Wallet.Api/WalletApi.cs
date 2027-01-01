@@ -77,12 +77,18 @@ public static class WalletApi
         holderArea.MapGet(ProfileEndpoint.Path, ProfileEndpoint.AnswerAsync);
         holderArea.MapPost(AuthenticatorEndpoints.StartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();
         holderArea.MapPost(AuthenticatorEndpoints.ConfirmPath, AuthenticatorEndpoints.ConfirmAsync).MarkOpenToEnrolment();
+        holderArea.MapGet(SessionsEndpoints.Path, SessionsEndpoints.ListAsync);
+        holderArea.MapDelete(SessionsEndpoints.OnePath, SessionsEndpoints.EndAsync);
+        holderArea.MapDelete(SessionsEndpoints.Path, SessionsEndpoints.EndAllAsync);
 
         // An Operator's first sign-in: the password first, then the same enrolment as a Holder's.
         var operatorArea = v1.MapOperatorArea();
         operatorArea.MapPut(OperatorPasswordEndpoint.Path, OperatorPasswordEndpoint.AnswerAsync).MarkOpenToEnrolment();
         operatorArea.MapPost(AuthenticatorEndpoints.OperatorStartPath, AuthenticatorEndpoints.StartAsync).MarkOpenToEnrolment();
         operatorArea.MapPost(AuthenticatorEndpoints.OperatorConfirmPath, AuthenticatorEndpoints.ConfirmAsync).MarkOpenToEnrolment();
+        operatorArea.MapGet(SessionsEndpoints.OperatorPath, SessionsEndpoints.ListAsync);
+        operatorArea.MapDelete(SessionsEndpoints.OperatorOnePath, SessionsEndpoints.EndAsync);
+        operatorArea.MapDelete(SessionsEndpoints.OperatorPath, SessionsEndpoints.EndAllAsync);
 
         return app;
     }
