@@ -49,6 +49,10 @@ public sealed partial class AreaEndpointsRefusalTests(MigratedDatabase database)
         var enrolOnlyHolder = await SignInForTokenAsync(client, await SignUpAsync(client, cancellationToken), HolderPassword, null, cancellationToken);
         var (operatorName, oneTimePassword) = await CreateOperatorAsync(clock, cancellationToken);
         var enrolOnlyOperator = await SignInForTokenAsync(client, operatorName, oneTimePassword, null, cancellationToken);
+        // Past the first password, so the marked Operator endpoints do not answer 403 of their
+        // own for a one-time password not yet replaced, which the last check could not tell
+        // apart from a refusal by the area.
+        await SetFirstPasswordAsync(client, enrolOnlyOperator, oneTimePassword, cancellationToken);
 
         var wrong = new List<string>();
         foreach (var endpoint in endpoints)
@@ -95,6 +99,8 @@ public sealed partial class AreaEndpointsRefusalTests(MigratedDatabase database)
 
         // And each enrol-only session still gets past the area on the endpoints with the
         // enrolment mark: whatever the endpoint answers, it is not a refusal for the session.
+        // The Operator has set a first password and not enrolled, so no marked endpoint has a
+        // 403 of its own for it.
         foreach (var endpoint in endpoints.Where(e => e.OpenToEnrolment))
         {
             var token = endpoint.Area == Areas.HolderRule ? enrolOnlyHolder : enrolOnlyOperator;
@@ -151,20 +157,24 @@ public sealed partial class AreaEndpointsRefusalTests(MigratedDatabase database)
     {
         var (name, oneTimePassword) = await CreateOperatorAsync(clock, cancellationToken);
         var enrolOnly = await SignInForTokenAsync(client, name, oneTimePassword, null, cancellationToken);
-        using (var set = await SendAsync(
+        await SetFirstPasswordAsync(client, enrolOnly, oneTimePassword, cancellationToken);
+        var secret = await EnrolAsync(client, "/v1/operator/authenticator", enrolOnly, clock, cancellationToken);
+        clock.Advance(AuthenticatorCode.Step);
+        return await SignInForTokenAsync(client, name, OperatorPassword, CodeFor(secret, clock), cancellationToken);
+    }
+
+    // Replaces an Operator's one-time password with OperatorPassword, with the enrol-only session.
+    private static async Task SetFirstPasswordAsync(
+        HttpClient client, string enrolOnly, string oneTimePassword, CancellationToken cancellationToken)
+    {
+        using var set = await SendAsync(
             client,
             HttpMethod.Put,
             "/v1/operator/password",
             enrolOnly,
             cancellationToken,
-            new Dictionary<string, string> { ["currentPassword"] = oneTimePassword, ["newPassword"] = OperatorPassword }))
-        {
-            Assert.Equal(HttpStatusCode.NoContent, set.StatusCode);
-        }
-
-        var secret = await EnrolAsync(client, "/v1/operator/authenticator", enrolOnly, clock, cancellationToken);
-        clock.Advance(AuthenticatorCode.Step);
-        return await SignInForTokenAsync(client, name, OperatorPassword, CodeFor(secret, clock), cancellationToken);
+            new Dictionary<string, string> { ["currentPassword"] = oneTimePassword, ["newPassword"] = OperatorPassword });
+        Assert.Equal(HttpStatusCode.NoContent, set.StatusCode);
     }
 
     private static async Task<string> EnrolAsync(HttpClient client, string startPath, string enrolOnly, TimeProvider clock, CancellationToken cancellationToken)
