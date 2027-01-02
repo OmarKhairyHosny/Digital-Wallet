@@ -5,11 +5,14 @@ using Wallet.Accounts;
 namespace Wallet.Api;
 
 /// <summary>
-/// Enrolling an authenticator app (BRD 3.1, ADR 0010), open to an enrol-only session. The
-/// same two endpoints are in the Holder area and, under <c>/operator</c>, in the Operator
-/// area (ADR 0011). An account that has already enrolled is refused with 403: changing the
-/// app is a later ticket. So is an Operator who has not yet replaced the one-time password. A wrong code is the Rejection
-/// <see cref="RejectionCode.CurrentCredentialsInvalid"/>.
+/// Enrolling an authenticator app (BRD 3.1, ADR 0010), open to an enrol-only session, and
+/// changing it with a full session (story 30). The same two endpoints are in the Holder area
+/// and, under <c>/operator</c>, in the Operator area (ADR 0011). Enrolment takes no fields. An
+/// account that has enrolled changes its app: the start takes the current password and
+/// exactly one of <c>code</c> or <c>recoveryCode</c>, and the confirmation ends every other
+/// session. A start with no request body, or a confirmation with no change started, is
+/// refused with 403, as is an Operator who has not yet replaced the one-time password. A
+/// wrong password or code is the Rejection <see cref="RejectionCode.CurrentCredentialsInvalid"/>.
 /// </summary>
 internal static class AuthenticatorEndpoints
 {
@@ -21,9 +24,31 @@ internal static class AuthenticatorEndpoints
 
     public const string OperatorConfirmPath = "/operator" + ConfirmPath;
 
-    public static async Task<IResult> StartAsync(ClaimsPrincipal user, AuthenticatorEnrolment enrolment, CancellationToken cancellationToken)
+    public static async Task<IResult> StartAsync(
+        StartRequest? request,
+        ClaimsPrincipal user,
+        AuthenticatorEnrolment enrolment,
+        AuthenticatorChange change,
+        CancellationToken cancellationToken)
     {
-        var started = await enrolment.StartAsync(SessionAuthentication.AccountIdOf(user), cancellationToken);
+        var accountId = SessionAuthentication.AccountIdOf(user);
+        if (request is not null && !IsEnrolOnly(user))
+        {
+            var changed = await change.StartAsync(
+                accountId, request.CurrentPassword, request.Code, request.RecoveryCode, cancellationToken);
+            switch (changed.Outcome)
+            {
+                case AuthenticatorChangeOutcome.Done:
+                    return Results.Json(new StartAnswer(changed.Secret!.Reveal(), changed.OtpauthUri!.Reveal()));
+                case AuthenticatorChangeOutcome.CurrentCredentialsInvalid:
+                    return Rejection.Answer(RejectionCode.CurrentCredentialsInvalid);
+                default:
+                    // Not enrolled yet: this is enrolment, as before.
+                    break;
+            }
+        }
+
+        var started = await enrolment.StartAsync(accountId, cancellationToken);
         return started.Outcome switch
         {
             EnrolmentOutcome.Done => Results.Json(new StartAnswer(started.Secret!.Reveal(), started.OtpauthUri!.Reveal())),
@@ -32,9 +57,30 @@ internal static class AuthenticatorEndpoints
     }
 
     public static async Task<IResult> ConfirmAsync(
-        ConfirmRequest request, ClaimsPrincipal user, AuthenticatorEnrolment enrolment, CancellationToken cancellationToken)
+        ConfirmRequest request,
+        ClaimsPrincipal user,
+        AuthenticatorEnrolment enrolment,
+        AuthenticatorChange change,
+        CancellationToken cancellationToken)
     {
-        var confirmed = await enrolment.ConfirmAsync(SessionAuthentication.AccountIdOf(user), request.Code, cancellationToken);
+        var accountId = SessionAuthentication.AccountIdOf(user);
+        if (!IsEnrolOnly(user))
+        {
+            var changed = await change.ConfirmAsync(accountId, SessionAuthentication.SessionIdOf(user), request.Code, cancellationToken);
+            switch (changed.Outcome)
+            {
+                case AuthenticatorChangeOutcome.Done:
+                    // The one place the new recovery codes leave the wallet: in this answer, once.
+                    return Results.Json(new ConfirmAnswer(changed.RecoveryCodes.Select(c => c.Reveal()).ToList()));
+                case AuthenticatorChangeOutcome.CurrentCredentialsInvalid:
+                    return Rejection.Answer(RejectionCode.CurrentCredentialsInvalid);
+                default:
+                    // No change started: this is enrolment, as before.
+                    break;
+            }
+        }
+
+        var confirmed = await enrolment.ConfirmAsync(accountId, request.Code, cancellationToken);
         return confirmed.Outcome switch
         {
             // The one place the recovery codes leave the wallet: in this answer, once.
@@ -43,9 +89,17 @@ internal static class AuthenticatorEndpoints
             _ => Results.Problem(statusCode: StatusCodes.Status403Forbidden),
         };
     }
+
+    private static bool IsEnrolOnly(ClaimsPrincipal user) => user.HasClaim(EnrolOnlyClaim.Type, EnrolOnlyClaim.Yes);
 }
 
-/// <summary>The code the authenticator app shows.</summary>
+/// <summary>
+/// What a full session sends to start a change of app: the current password and one of
+/// <see cref="Code"/> and <see cref="RecoveryCode"/>, never both. Enrolment sends no body.
+/// </summary>
+internal sealed record StartRequest(SensitiveValue? CurrentPassword, SensitiveValue? Code, SensitiveValue? RecoveryCode);
+
+/// <summary>The code the authenticator app shows: the new app's, when changing it.</summary>
 internal sealed record ConfirmRequest(SensitiveValue? Code);
 
 /// <summary>The new secret, and the URI an authenticator app reads it from.</summary>

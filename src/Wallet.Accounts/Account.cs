@@ -32,6 +32,14 @@ public sealed class Account : IdentityUser<long>
     public string? AuthenticatorSecret { get; private set; }
 
     /// <summary>
+    /// The secret of a new authenticator app while a change of app waits to be confirmed,
+    /// encrypted as <see cref="AuthenticatorSecret"/> is (ADR 0010). Null when no change is
+    /// waiting. Until the change is confirmed, <see cref="AuthenticatorSecret"/> is the app
+    /// that works.
+    /// </summary>
+    public string? PendingAuthenticatorSecret { get; private set; }
+
+    /// <summary>
     /// The 30-second step of the last authenticator code accepted, so that a code is used
     /// only once (ADR 0010). Null until a code is accepted.
     /// </summary>
