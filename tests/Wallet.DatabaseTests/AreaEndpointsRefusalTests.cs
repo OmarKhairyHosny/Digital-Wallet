@@ -98,9 +98,9 @@ public sealed partial class AreaEndpointsRefusalTests(MigratedDatabase database)
         foreach (var endpoint in endpoints.Where(e => e.OpenToEnrolment))
         {
             var token = endpoint.Area == Areas.HolderRule ? enrolOnlyHolder : enrolOnlyOperator;
-            Assert.NotEqual(
-                HttpStatusCode.Unauthorized,
-                await StatusAsync(client, endpoint.Method, endpoint.Path, token, cancellationToken));
+            var status = await StatusAsync(client, endpoint.Method, endpoint.Path, token, cancellationToken);
+            Assert.NotEqual(HttpStatusCode.Unauthorized, status);
+            Assert.NotEqual(HttpStatusCode.Forbidden, status);
         }
     }
 
