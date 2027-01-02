@@ -145,8 +145,9 @@ public sealed class AuthenticatorEnrolment(
         return new ConfirmedEnrolment(EnrolmentOutcome.Done, recoveryCodes);
     }
 
-    // The key URI format authenticator apps read, as ASP.NET Core Identity writes it.
-    private static string OtpauthUri(string username, SensitiveValue secret)
+    // The key URI format authenticator apps read, as ASP.NET Core Identity writes it. A
+    // change of app (AuthenticatorChange) gives the same.
+    internal static string OtpauthUri(string username, SensitiveValue secret)
     {
         var issuer = Uri.EscapeDataString(Issuer);
         var uri = new StringBuilder("otpauth://totp/")

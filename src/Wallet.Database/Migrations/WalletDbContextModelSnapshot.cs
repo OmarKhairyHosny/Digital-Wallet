@@ -16,7 +16,7 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230162010_AddAuthenticatorEnrolment";
+    public override string LastMigrationId => "20270102103809_AddPendingAuthenticatorSecret";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -76,6 +76,10 @@ partial class WalletDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("PasswordHash")
                     .HasColumnType("text")
                     .HasColumnName("password_hash");
+
+                b.Property<string>("PendingAuthenticatorSecret")
+                    .HasColumnType("text")
+                    .HasColumnName("pending_authenticator_secret");
 
                 b.Property<DateTimeOffset?>("RemovedAt")
                     .HasColumnType("timestamp with time zone")

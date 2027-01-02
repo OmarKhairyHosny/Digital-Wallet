@@ -54,6 +54,10 @@ public sealed class AccountMapping : IEntityTypeConfiguration<Account>
         account.Property(a => a.TwoFactorEnabled).HasColumnName("two_factor_enabled");
         account.Property(a => a.AuthenticatorLastStep).HasColumnName("authenticator_last_step");
 
+        // A new app's secret, encrypted the same way, while a change of app waits to be
+        // confirmed (story 30).
+        account.Property(a => a.PendingAuthenticatorSecret).HasColumnName("pending_authenticator_secret");
+
         // Sign-up collects no email address and no phone number, so there are no columns
         // for them (BRD 3.1). The rest of Identity's columns arrive with the tickets that
         // use them.

@@ -60,6 +60,7 @@ internal static class AccountsIdentity
         services.AddScoped<AccountSignIn>();
         services.AddSingleton<IAuthenticatorSecretProtector, AuthenticatorSecretProtector>();
         services.AddScoped<AuthenticatorEnrolment>();
+        services.AddScoped<AuthenticatorChange>();
         services.AddScoped<OperatorFirstPassword>();
         services.AddScoped<CurrentCredentials>();
         services.AddScoped<PasswordChange>();
